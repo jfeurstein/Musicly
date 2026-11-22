@@ -1,0 +1,58 @@
+{
+  "name": "musicly",
+  "productName": "Musicly",
+  "version": "1.0.0",
+  "description": "Linux desktop application to practice typing with YouTube songs using synced subtitles and LRCLIB.",
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "electron .",
+    "start:no-sandbox": "electron . --no-sandbox",
+    "web": "node server/index.js",
+    "test": "node --test test/*.test.js",
+    "build:linux": "electron-builder --linux AppImage deb"
+  },
+  "keywords": [
+    "typing",
+    "mecanografia",
+    "youtube",
+    "lyrics",
+    "lrclib",
+    "karaoke",
+    "linux",
+    "electron",
+    "musicly"
+  ],
+  "author": "Musicly",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.musicly.app",
+    "productName": "Musicly",
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
+    "files": [
+      "electron/**/*",
+      "server/**/*",
+      "renderer/**/*",
+      "package.json"
+    ],
+    "linux": {
+      "category": "Education;Music;Utility;",
+      "icon": "build/icon.png",
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "desktop": {
+        "Name": "Musicly",
+        "Comment": "Practica mecanografía con canciones de YouTube",
+        "StartupWMClass": "Musicly"
+      }
+    }
+  }
+}

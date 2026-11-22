@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Musicly — Practica mecanografía con canciones de YouTube usando subtítulos sincronizados y LRCLIB." />
+    <title>Musicly</title>
+    <link rel="icon" type="image/png" href="assets/icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;600&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&family=Roboto+Mono:wght@400;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles/main.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <!-- Top Header with Musicly Logo (Keyboard + Treble Clef on Top) -->
+      <header class="top-bar">
+        <div class="brand" id="brandLogo">
+          <div class="brand-logo" aria-hidden="true">
+            <svg class="brand-svg" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <!-- Treble Clef (Clave de Sol) rising above the keyboard -->
+              <path
+                d="M35.5 6C32.2 6 29.8 9.2 30.2 13.4C30.6 17.5 34.4 20.5 34.4 25.4C34.4 29.8 30.2 32.5 26.8 30.8C24.2 29.5 23.8 25.8 26.4 24C28.8 22.3 32.4 23.6 33 26.3C33.5 28.4 31.8 30.2 30 30.1M33.2 7.2L31.4 34.8C31.2 37.2 29.2 38.6 27.2 37.8"
+                stroke="var(--accent)"
+                stroke-width="3.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+              <!-- Keyboard Frame -->
+              <rect
+                x="7"
+                y="34"
+                width="50"
+                height="24"
+                rx="5"
+                fill="var(--bg-surface)"
+                stroke="var(--text-primary)"
+                stroke-width="2.4"
+              />
+              <!-- Top Key Row -->
+              <rect x="12" y="39" width="5" height="4.5" rx="1.2" fill="var(--text-secondary)" />
+              <rect x="19" y="39" width="5" height="4.5" rx="1.2" fill="var(--text-secondary)" />
+              <rect x="26" y="39" width="5" height="4.5" rx="1.2" fill="var(--text-secondary)" />
+              <rect x="33" y="39" width="5" height="4.5" rx="1.2" fill="var(--text-secondary)" />
+              <rect x="40" y="39" width="5" height="4.5" rx="1.2" fill="var(--text-secondary)" />
+              <rect x="47" y="39" width="5" height="4.5" rx="1.2" fill="var(--text-secondary)" />
+              <!-- Middle Key Row -->
+              <rect x="12" y="45.5" width="7" height="4" rx="1.2" fill="var(--text-secondary)" />
+              <rect x="21" y="45.5" width="5" height="4" rx="1.2" fill="var(--text-secondary)" />
+              <rect x="28" y="45.5" width="5" height="4" rx="1.2" fill="var(--text-secondary)" />
+              <rect x="35" y="45.5" width="5" height="4" rx="1.2" fill="var(--text-secondary)" />
+              <rect x="42" y="45.5" width="10" height="4" rx="1.2" fill="var(--text-secondary)" />
+              <!-- Spacebar Row -->
+              <rect x="20" y="51.5" width="24" height="3.2" rx="1.2" fill="var(--accent)" />
+            </svg>
+          </div>
+          <h1 class="brand-title">Musicly</h1>
+        </div>
+
+        <div class="header-status">
+          <span class="now-playing-title" id="headerSongTitle"></span>
+          <button
+            type="button"
+            class="source-pill btn-anim hidden"
+            id="headerSourcePill"
+            aria-label="Lyrics source"
+          >
+            <span class="dot"></span>
+            <span id="headerSourceText">YouTube CC</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Stage -->
+      <main class="main-stage" id="mainStage">
+        <!-- Video Card / Anime Mascot Empty State -->
+        <section class="video-card" id="videoCard" aria-label="Video player">
+          <!-- Empty State: Female blue-haired anime character in simple white clothing with '?' above head -->
+          <div class="empty-mascot" id="emptyMascot" role="button" tabindex="0">
+            <img
+              src="assets/mascot-dark.jpg"
+              alt="Personaje de anime de pelo azul esperando una canción"
+              class="mascot-img mascot-img-dark"
+            />
+            <img
+              src="assets/mascot-light.jpg"
+              alt="Personaje de anime de pelo azul esperando una canción"
+              class="mascot-img mascot-img-light"
+            />
+            <div class="empty-prompt-bar">
+              <button type="button" class="btn-primary btn-anim" id="emptySelectBtn">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                </svg>
+                <span data-i18n="emptyCta">Pegar enlace de YouTube</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Embedded YouTube Player -->
+          <div class="player-wrapper hidden" id="playerWrapper">
+            <div id="ytPlayerContainer"></div>
+          </div>
+
+          <!-- Floating Skip Intro / Skip Long Gap Button -->
+          <button type="button" class="skip-floating-btn btn-anim hidden" id="skipFloatingBtn">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="5 4 15 12 5 20 5 4"></polygon>
+              <line x1="19" y1="5" x2="19" y2="19"></line>
+            </svg>
+            <span id="skipFloatingLabel">Saltar intro</span>
+            <span class="kbd-hint">Tab</span>
+          </button>
+
+          <!-- Loading Overlay -->
+          <div class="card-overlay hidden" id="loadingOverlay">
+            <div class="spinner"></div>
+            <p class="overlay-text" id="loadingText" data-i18n="loadingSong">
+              Cargando video, subtítulos de YouTube y buscando en LRCLIB...
+            </p>
+          </div>
+
+          <!-- Embed Restricted Error Overlay -->
+          <div class="card-overlay hidden" id="embedErrorOverlay">
+            <p class="overlay-title" data-i18n="embedErrorTitle">El video no permite reproducción embebida</p>
+            <p class="overlay-text" data-i18n="embedErrorBody">
+              El propietario de este video restringió la reproducción externa. Puedes elegir otro video.
+            </p>
+            <button type="button" class="btn-primary btn-anim" id="embedChangeBtn" data-i18n="changeVideo">
+              Cambiar video
+            </button>
+          </div>
+        </section>
+
+        <!-- Stats + Mini Controls + Progress Bar -->
+        <section class="controls-strip" aria-label="Playback and typing statistics">
+          <div class="controls-top-row">
+            <div class="stats-group">
+              <div class="stat-item">
+                <span class="stat-label" data-i18n="lineLabel">LÍNEA</span>
+                <span class="stat-value" id="statLine">0/0</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-label" data-i18n="wpmLabel">WPM</span>
+                <span class="stat-value" id="statWpm">0</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-label" data-i18n="accuracyLabel">PRECISIÓN</span>
+                <span class="stat-value" id="statAccuracy">100%</span>
+              </div>
+            </div>
+
+            <div class="mini-controls">
+              <button type="button" class="mini-btn btn-anim" id="btnPrevLine" disabled aria-label="Previous line">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="15 18 9 12 15 6"></polyline>
+                </svg>
+              </button>
+              <button type="button" class="mini-btn btn-anim" id="btnPlayPause" disabled aria-label="Play or pause">
+                <svg id="iconPlay" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <polygon points="6 4 20 12 6 20 6 4"></polygon>
+                </svg>
+                <svg id="iconPause" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="6" y="4" width="4" height="16"></rect>
+                  <rect x="14" y="4" width="4" height="16"></rect>
+                </svg>
+              </button>
+              <button type="button" class="mini-btn btn-anim" id="btnReplayLine" disabled aria-label="Replay current line">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+                  <path d="M3 3v5h5"></path>
+                </svg>
+              </button>
+              <button type="button" class="mini-btn btn-anim" id="btnNextLine" disabled aria-label="Next line">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="9 18 15 12 9 6"></polyline>
+                </svg>
+              </button>
+              <button type="button" class="mini-btn btn-anim" id="btnQuickSource" disabled aria-label="Lyrics source">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="4" width="20" height="16" rx="2"></rect>
+                  <path d="M7 15h4M15 15h2M7 11h2M13 11h4"></path>
+                </svg>
+              </button>
+              <button type="button" class="mini-btn btn-anim" id="btnToggleVideo" aria-label="Hide or show video">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="4" width="20" height="14" rx="2"></rect>
+                  <line x1="8" y1="21" x2="16" y2="21"></line>
+                  <line x1="12" y1="18" x2="12" y2="21"></line>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="progress-row">
+            <div class="progress-track" id="progressTrack" role="slider" aria-label="Song progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div class="progress-fill" id="progressFill"></div>
+            </div>
+            <span class="time-display" id="timeDisplay">00:00 / 00:00</span>
+          </div>
+        </section>
+
+        <!-- Karaoke Typing Stage -->
+        <section class="typing-section" aria-label="Typing area">
+          <div class="status-banner" id="statusBanner"></div>
+
+          <div class="lyric-display" id="lyricDisplay" tabindex="-1">
+            <span class="lyric-placeholder" data-i18n="typeHereEmpty">
+              Selecciona una canción de YouTube para empezar...
+            </span>
+          </div>
+
+          <div class="next-line-preview" id="nextLinePreview"></div>
+
+          <div class="input-wrap">
+            <input
+              type="text"
+              class="typing-input"
+              id="typingInput"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="off"
+              spellcheck="false"
+              disabled
+              placeholder="Escribe aquí..."
+              aria-label="Typing input"
+            />
+          </div>
+        </section>
+      </main>
+
+      <!-- Bottom Horizontal Icon Bar -->
+      <nav class="bottom-dock-wrap" aria-label="Quick tools">
+        <div class="bottom-dock">
+          <!-- 1. Select Video -->
+          <button type="button" class="dock-btn" id="dockSelectVideo" data-tooltip="Seleccionar video" aria-label="Select video">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="5" width="20" height="14" rx="3"></rect>
+              <polygon points="10 9 15 12 10 15 10 9" fill="currentColor" stroke="none"></polygon>
+            </svg>
+          </button>
+
+          <!-- 2. Restart Song -->
+          <button type="button" class="dock-btn" id="dockRestart" data-tooltip="Reiniciar canción" aria-label="Restart song" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+              <path d="M3 3v5h5"></path>
+            </svg>
+          </button>
+
+          <!-- 3. Lyrics Source (YouTube CC / LRCLIB) -->
+          <button type="button" class="dock-btn" id="dockSource" data-tooltip="Fuente de letra" aria-label="Lyrics source" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 18V5l12-2v13"></path>
+              <circle cx="6" cy="18" r="3"></circle>
+              <circle cx="18" cy="16" r="3"></circle>
+            </svg>
+            <span class="dock-dot hidden" id="dockSourceDot"></span>
+          </button>
+
+          <!-- 4. Skip Intros / Long Gaps -->
+          <button type="button" class="dock-btn" id="dockSkip" data-tooltip="Saltar intros y pausas" aria-label="Skip intros and gaps">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="13 19 22 12 13 5 13 19"></polygon>
+              <polygon points="2 19 11 12 2 5 2 19"></polygon>
+            </svg>
+          </button>
+
+          <span class="dock-divider" aria-hidden="true"></span>
+
+          <!-- 5. Font & Size -->
+          <button type="button" class="dock-btn" id="dockTypography" data-tooltip="Fuente y tamaño" aria-label="Font and size">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="4 7 4 4 20 4 20 7"></polyline>
+              <line x1="9" y1="20" x2="15" y2="20"></line>
+              <line x1="12" y1="4" x2="12" y2="20"></line>
+            </svg>
+          </button>
+
+          <!-- 6. Language -->
+          <button type="button" class="dock-btn" id="dockLanguage" data-tooltip="Idioma" aria-label="Language">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"></circle>
+              <line x1="2" y1="12" x2="22" y2="12"></line>
+              <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+            </svg>
+            <span class="dock-badge" id="dockLangBadge">ES</span>
+          </button>
+
+          <!-- 7. Dark / Light Theme -->
+          <button type="button" class="dock-btn" id="dockTheme" data-tooltip="Tema oscuro" aria-label="Toggle theme">
+            <svg id="iconMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+            </svg>
+            <svg id="iconSun" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="5"></circle>
+              <line x1="12" y1="1" x2="12" y2="3"></line>
+              <line x1="12" y1="21" x2="12" y2="23"></line>
+              <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+              <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+              <line x1="1" y1="12" x2="3" y2="12"></line>
+              <line x1="21" y1="12" x2="23" y2="12"></line>
+              <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+              <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+            </svg>
+          </button>
+
+          <!-- 8. Playback & Practice Settings -->
+          <button type="button" class="dock-btn" id="dockSettings" data-tooltip="Ajustes de reproducción" aria-label="Practice settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+          </button>
+        </div>
+      </nav>
+    </div>
+
+    <!-- Toast Notification -->
+    <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
+
+    <!-- Modal 1: Select YouTube Video -->
+    <div class="modal-backdrop hidden" id="urlModal" role="dialog" aria-modal="true" aria-labelledby="urlModalTitle">
+      <div class="modal-panel">
+        <div class="modal-header">
+          <h2 class="modal-title" id="urlModalTitle" data-i18n="urlModalTitle">Seleccionar canción de YouTube</h2>
+          <button type="button" class="close-btn btn-anim" data-close-modal="urlModal" aria-label="Close">✕</button>
+        </div>
+        <p class="modal-desc" data-i18n="urlModalDesc">Copia y pega cualquier enlace de YouTube o YouTube Music.</p>
+
+        <form id="urlForm" class="url-input-row">
+          <input
+            type="text"
+            class="text-input"
+            id="youtubeUrlInput"
+            placeholder="https://www.youtube.com/watch?v=..."
+            autocomplete="off"
+          />
+          <button type="button" class="btn-secondary btn-anim" id="btnPasteUrl" data-i18n="pasteBtn">Pegar</button>
+          <button type="submit" class="btn-primary btn-anim" id="btnLoadSong" data-i18n="loadBtn">Cargar canción</button>
+        </form>
+
+        <div class="error-msg hidden" id="urlErrorMsg"></div>
+
+        <div id="recentSongsBlock" class="hidden">
+          <p class="section-label" data-i18n="recentSongs" style="margin-bottom: 8px;">Canciones recientes</p>
+          <div class="song-list" id="recentSongsList"></div>
+        </div>
+
+        <div>
+          <p class="section-label" data-i18n="suggestedSongs" style="margin-bottom: 8px;">Sugerencias rápidas</p>
+          <div class="song-list" id="suggestedSongsList"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal 2: Lyrics Source Switcher (YouTube Subtitles <-> LRCLIB) -->
+    <div class="modal-backdrop hidden" id="sourceModal" role="dialog" aria-modal="true" aria-labelledby="sourceModalTitle">
+      <div class="modal-panel">
+        <div class="modal-header">
+          <h2 class="modal-title" id="sourceModalTitle" data-i18n="sourceModalTitle">Fuente de subtítulos y letras</h2>
+          <button type="button" class="close-btn btn-anim" data-close-modal="sourceModal" aria-label="Close">✕</button>
+        </div>
+
+        <div class="tabs-row">
+          <button type="button" class="tab-btn btn-anim is-active" id="tabYoutube">
+            <span data-i18n="ytTabTitle">Subtítulos de YouTube</span>
+            <span class="pill-tag" id="tabYoutubeCount">0</span>
+          </button>
+          <button type="button" class="tab-btn btn-anim" id="tabLrclib">
+            <span data-i18n="lrclibTabTitle">LRCLIB (Sincronizado)</span>
+            <span class="pill-tag" id="tabLrclibCount">0</span>
+          </button>
+        </div>
+
+        <!-- YouTube Tracks Pane -->
+        <div id="paneYoutube" class="song-list"></div>
+
+        <!-- LRCLIB Search & Results Pane -->
+        <div id="paneLrclib" class="hidden" style="display: flex; flex-direction: column; gap: 12px;">
+          <form id="lrclibSearchForm" class="url-input-row">
+            <input
+              type="text"
+              class="text-input"
+              id="lrclibSearchInput"
+              placeholder="Buscar título o artista en LRCLIB..."
+            />
+            <button type="submit" class="btn-primary btn-anim" data-i18n="lrclibSearchBtn">Buscar</button>
+          </form>
+          <div class="song-list" id="lrclibResultsList"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal 3: Typography (Font & Size) -->
+    <div class="modal-backdrop hidden" id="typographyModal" role="dialog" aria-modal="true" aria-labelledby="fontModalTitle">
+      <div class="modal-panel">
+        <div class="modal-header">
+          <h2 class="modal-title" id="fontModalTitle" data-i18n="fontTitle">Tipografía de escritura</h2>
+          <button type="button" class="close-btn btn-anim" data-close-modal="typographyModal" aria-label="Close">✕</button>
+        </div>
+
+        <div>
+          <p class="section-label" data-i18n="fontFamilyLabel" style="margin-bottom: 8px;">Fuente</p>
+          <div class="font-grid" id="fontOptionsGrid"></div>
+        </div>
+
+        <div>
+          <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+            <span class="section-label" data-i18n="fontSizeLabel">Tamaño de letra</span>
+            <span class="section-label" id="fontSizeValue">30px</span>
+          </div>
+          <div class="range-row">
+            <button type="button" class="btn-secondary btn-anim" id="btnFontSmaller" style="padding: 6px 12px;">A-</button>
+            <input type="range" class="range-slider" id="fontSizeSlider" min="20" max="46" step="2" value="30" />
+            <button type="button" class="btn-secondary btn-anim" id="btnFontLarger" style="padding: 6px 12px;">A+</button>
+          </div>
+        </div>
+
+        <div class="font-preview-box" id="fontPreviewBox" data-i18n="fontPreview">
+          I do the same thing, I told you that I never would.
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal 4: Practice Settings & Shortcuts -->
+    <div class="modal-backdrop hidden" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+      <div class="modal-panel">
+        <div class="modal-header">
+          <h2 class="modal-title" id="settingsModalTitle" data-i18n="settingsTitle">Ajustes de práctica</h2>
+          <button type="button" class="close-btn btn-anim" data-close-modal="settingsModal" aria-label="Close">✕</button>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-text">
+            <span class="setting-title" data-i18n="speedLabel">Velocidad del video</span>
+          </div>
+          <div class="speed-pills" id="speedPills">
+            <button type="button" class="speed-pill btn-anim" data-speed="0.5">0.5x</button>
+            <button type="button" class="speed-pill btn-anim" data-speed="0.75">0.75x</button>
+            <button type="button" class="speed-pill btn-anim is-active" data-speed="1">1x</button>
+            <button type="button" class="speed-pill btn-anim" data-speed="1.25">1.25x</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-text">
+            <span class="setting-title" data-i18n="karaokePauseLabel">Pausa automática tipo karaoke</span>
+            <span class="setting-sub" data-i18n="karaokePauseDesc">Pausa al terminar cada frase hasta que termines de escribirla.</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="toggleKaraokePause" checked />
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-text">
+            <span class="setting-title" data-i18n="autoSkipLabel">Saltar intros y pausas largas automáticamente</span>
+            <span class="setting-sub" data-i18n="autoSkipDesc">Salta intros o silencios largos entre versos sin presionar nada.</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="toggleAutoSkip" />
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-text">
+            <span class="setting-title" data-i18n="gapThresholdLabel">Umbral de pausa larga</span>
+          </div>
+          <div class="range-row" style="width: 170px;">
+            <input type="range" class="range-slider" id="gapThresholdSlider" min="4" max="12" step="1" value="6" />
+            <span class="section-label" id="gapThresholdVal">6s</span>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-text">
+            <span class="setting-title" data-i18n="nextLinePreviewLabel">Mostrar vista previa de la siguiente línea</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="toggleNextPreview" checked />
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+
+        <div>
+          <p class="section-label" data-i18n="shortcutsTitle" style="margin-bottom: 8px;">Atajos de teclado</p>
+          <div class="shortcuts-grid">
+            <span data-i18n="shortcutSkip">Saltar intro / pausa larga</span><span class="kbd">Tab</span>
+            <span data-i18n="shortcutReplay">Repetir línea actual</span><span class="kbd">Ctrl + R</span>
+            <span data-i18n="shortcutPlayPause">Pausar / Reanudar video</span><span class="kbd">Ctrl + Space</span>
+            <span data-i18n="shortcutOpenUrl">Abrir selector de video</span><span class="kbd">Ctrl + L</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal 5: Song Completion Summary -->
+    <div class="modal-backdrop hidden" id="completeModal" role="dialog" aria-modal="true" aria-labelledby="completeTitle">
+      <div class="modal-panel" style="text-align: center;">
+        <h2 class="modal-title" id="completeTitle" data-i18n="songCompleteTitle">¡Canción completada!</h2>
+        <p class="modal-desc" id="completeSongName" data-i18n="songCompleteSubtitle">Gran práctica de mecanografía.</p>
+
+        <div class="summary-stats">
+          <div class="summary-stat-card">
+            <span class="stat-label" data-i18n="wpmLabel">WPM</span>
+            <span class="summary-stat-num" id="summaryWpm">0</span>
+          </div>
+          <div class="summary-stat-card">
+            <span class="stat-label" data-i18n="accuracyLabel">PRECISIÓN</span>
+            <span class="summary-stat-num" id="summaryAccuracy">100%</span>
+          </div>
+          <div class="summary-stat-card">
+            <span class="stat-label" data-i18n="linesCompleted">Líneas completadas</span>
+            <span class="summary-stat-num" id="summaryLines">0</span>
+          </div>
+        </div>
+
+        <div style="display: flex; gap: 10px; justify-content: center;">
+          <button type="button" class="btn-secondary btn-anim" id="btnCompleteAgain" data-i18n="practiceAgain">
+            Practicar de nuevo
+          </button>
+          <button type="button" class="btn-primary btn-anim" id="btnCompleteChoose" data-i18n="chooseAnother">
+            Elegir otra canción
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <script src="js/i18n.js"></script>
+    <script src="js/typingEngine.js"></script>
+    <script src="js/playerAdapter.js"></script>
+    <script src="js/app.js"></script>
+  </body>
+</html>
