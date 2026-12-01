@@ -66,6 +66,7 @@ function serveStaticFile(res, reqPath) {
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
     res.writeHead(200, {
       'Content-Type': contentType,
+      'Referrer-Policy': 'strict-origin-when-cross-origin',
       'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600',
     });
     fs.createReadStream(resolved).pipe(res);

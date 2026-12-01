@@ -14,9 +14,9 @@ const USER_AGENT = 'Musicly/1.0.0 (https://github.com/jfeurstein/Musicly)';
 function cleanYouTubeTitleForSearch(rawTitle = '', authorName = '') {
   let title = String(rawTitle || '').trim();
 
-  // Remove common YouTube video tags in parentheses/brackets
+  // 1. Remove common YouTube video tags in parentheses/brackets
   const noiseTagPattern =
-    /[\(\[\{][^)\]\}]*(?:official|video|audio|lyric|lyrics|visualizer|hd|4k|uhd|remaster|remastered|mv|m\/v|live|vevo|sub|español|espanol|traducida|letra|explicit|clean|hq|full|version|ver\.|clip|prod\.|music\s*video)[^)\]\}]*[\)\]\}]/gi;
+    /[\(\[\{][^)\]\}]*(?:official|video|audio|lyric|lyrics|visualizer|hd|4k|uhd|remaster|remastered|mv|m\/v|live|vevo|sub|español|espanol|traducida|letra|explicit|clean|hq|full|version|ver\.|clip|prod\.|music\s*video|short\s*film|animation|animated|crunchyroll|pictures|ost|soundtrack|theme|opening|ending)[^)\]\}]*[\)\]\}]/gi;
 
   title = title.replace(noiseTagPattern, ' ');
 
@@ -26,6 +26,17 @@ function cleanYouTubeTitleForSearch(rawTitle = '', authorName = '') {
   title = title.replace(/["'“”]/g, ' ');
   title = title.replace(/\s+/g, ' ').trim();
 
+  // Also build a completely bracket-free variant (preserving feat. content first if any)
+  const strippedBrackets = title
+    .replace(/\((?:feat\.?|ft\.?|featuring)\s+([^)]+)\)/gi, ' $1 ')
+    .replace(/\[(?:feat\.?|ft\.?|featuring)\s+([^\]]+)\]/gi, ' $1 ')
+    .replace(/\([^()]*\)/g, ' ')
+    .replace(/\[[^\[\]]*\]/g, ' ')
+    .replace(/\{[^{}]*\}/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/[-–—\s]+$/, '')
+    .trim();
+
   // Clean author channel suffix (" - Topic", "VEVO", "Official")
   const cleanAuthor = String(authorName || '')
     .replace(/\s*-\s*Topic$/i, '')
@@ -33,48 +44,56 @@ function cleanYouTubeTitleForSearch(rawTitle = '', authorName = '') {
     .replace(/\s*Official$/i, '')
     .trim();
 
+  const baseTitle = strippedBrackets || title;
+
   // Build progressive search queries from most specific to broader
   const queries = [];
-  if (title) {
-    queries.push(title);
+  const pushQuery = (q) => {
+    const norm = String(q || '').replace(/\s+/g, ' ').trim();
+    if (norm && !queries.some((existing) => existing.toLowerCase() === norm.toLowerCase())) {
+      queries.push(norm);
+    }
+  };
 
-    // If title has "Artist - Track", also try "Artist Track" without dash/feat
-    const withoutFeat = title
+  if (baseTitle) {
+    pushQuery(baseTitle);
+    if (title && title.toLowerCase() !== baseTitle.toLowerCase()) {
+      pushQuery(title);
+    }
+
+    // Without feat. / punctuation dashes
+    const withoutFeat = baseTitle
       .replace(/\b(?:feat\.?|ft\.?|featuring)\b.*/i, '')
       .replace(/[-–—]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
-    if (withoutFeat && withoutFeat.toLowerCase() !== title.toLowerCase()) {
-      queries.push(withoutFeat);
-    }
+    pushQuery(withoutFeat);
 
     // If title doesn't already mention the artist/author, add "Author Title"
     if (
       cleanAuthor &&
-      !title.toLowerCase().includes(cleanAuthor.toLowerCase()) &&
-      !title.includes(' - ')
+      !baseTitle.toLowerCase().includes(cleanAuthor.toLowerCase()) &&
+      !baseTitle.includes(' - ')
     ) {
-      queries.unshift(`${cleanAuthor} ${title}`);
+      queries.unshift(`${cleanAuthor} ${baseTitle}`);
     }
 
-    // Also try just the track portion after " - " as a fallback
-    const dashParts = title.split(/\s+[-–—]\s+/);
+    // Also try "PrimaryArtist TrackOnly" when title has "Artist1 & Artist2 - Track"
+    const dashParts = baseTitle.split(/\s+[-–—]\s+/);
     if (dashParts.length >= 2) {
       const trackOnly = dashParts.slice(1).join(' ').trim();
       const artistOnly = dashParts[0].split(/[,&]/)[0].trim();
       if (artistOnly && trackOnly) {
-        const simplified = `${artistOnly} ${trackOnly}`;
-        if (!queries.some((q) => q.toLowerCase() === simplified.toLowerCase())) {
-          queries.push(simplified);
-        }
+        pushQuery(`${artistOnly} ${trackOnly}`);
       }
     }
   }
 
   return {
-    cleanedTitle: title,
+    cleanedTitle: baseTitle,
     cleanAuthor,
-    queries: [...new Set(queries.filter(Boolean))],
+    isExtendedOrShortFilm: /\b(?:short\s*film|extended)\b/i.test(rawTitle),
+    queries,
   };
 }
 
@@ -174,7 +193,7 @@ function tokenize(str) {
     .filter((w) => w.length > 1);
 }
 
-function scoreLrclibCandidate(item, queryTokens, targetDuration) {
+function scoreLrclibCandidate(item, queryTokens, targetDuration, isExtendedOrShortFilm = false) {
   let score = 0;
 
   if (item.syncedLyrics && item.syncedLyrics.trim().length > 0) {
@@ -200,10 +219,12 @@ function scoreLrclibCandidate(item, queryTokens, targetDuration) {
 
   if (targetDuration > 0 && Number.isFinite(item.duration)) {
     const diff = Math.abs(item.duration - targetDuration);
-    if (diff <= 3) score += 35;
-    else if (diff <= 8) score += 22;
+    if (diff <= 3) score += 38;
+    else if (diff <= 8) score += 24;
     else if (diff <= 15) score += 10;
-    else if (diff > 35) score -= 15;
+    else if (diff > 35) score -= 18;
+  } else if (isExtendedOrShortFilm && Number.isFinite(item.duration) && item.duration >= 300) {
+    score += 26;
   }
 
   return score;
@@ -228,7 +249,7 @@ async function fetchLrclibQuery(query) {
 }
 
 async function searchLrclib({ title = '', author = '', duration = 0, customQuery = '' }) {
-  const { cleanedTitle, queries } = cleanYouTubeTitleForSearch(title, author);
+  const { cleanedTitle, isExtendedOrShortFilm, queries } = cleanYouTubeTitleForSearch(title, author);
   const searchQueries = customQuery ? [customQuery.trim()] : queries;
 
   if (searchQueries.length === 0) {
@@ -261,7 +282,7 @@ async function searchLrclib({ title = '', author = '', duration = 0, customQuery
   const ranked = rawResults
     .map((item) => ({
       item,
-      score: scoreLrclibCandidate(item, queryTokens, duration),
+      score: scoreLrclibCandidate(item, queryTokens, duration, isExtendedOrShortFilm),
     }))
     .sort((a, b) => b.score - a.score)
     .map(({ item }) => ({
@@ -298,6 +319,7 @@ async function searchLrclib({ title = '', author = '', duration = 0, customQuery
       albumName: r.albumName,
       duration: r.duration,
       hasSynced: r.hasSynced,
+      syncedLyrics: r.syncedLyrics,
     })),
   };
 }

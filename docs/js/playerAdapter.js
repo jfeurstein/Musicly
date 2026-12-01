@@ -3,9 +3,10 @@
 
   /**
    * Unified playback adapter for Musicly supporting:
-   *  1. YouTube IFrame Player API (with proper Referrer-Policy to avoid Error 153)
+   *  1. Compliant YouTube IFrame Player API (explicit <iframe referrerpolicy="strict-origin-when-cross-origin">
+   *     constructed BEFORE setting src, fresh instance per video load)
    *  2. Local HTML5 audio/video files (.mp3, .mp4, .webm, .ogg, .wav)
-   *  3. Built-in timed karaoke fallback mode (when no embeddable video is available)
+   *  3. Cover-Art Visualizer + Timed Karaoke mode (when network/label blocks all YouTube embeds)
    */
   class YouTubePlayerAdapter {
     constructor({ containerId, onTick, onStateChange, onError, onReady }) {
@@ -17,6 +18,7 @@
 
       this.mode = 'youtube'; // 'youtube' | 'local' | 'timer'
       this.player = null;
+      this.frameSeq = 0;
       this.isApiReady = false;
       this.isPlayerReady = false;
       this.tickTimer = null;
@@ -41,7 +43,7 @@
       }
       if (this.apiPromise) return this.apiPromise;
 
-      this.apiPromise = new Promise((resolve) => {
+      this.apiPromise = new Promise((resolve, reject) => {
         if (global.YT && global.YT.Player) {
           this.isApiReady = true;
           resolve();
@@ -60,11 +62,30 @@
           const script = document.createElement('script');
           script.src = 'https://www.youtube.com/iframe_api';
           script.async = true;
+          script.onerror = () => {
+            this.apiPromise = null;
+            reject(new Error('Failed to load YouTube IFrame API'));
+          };
           document.head.appendChild(script);
         }
       });
 
       return this.apiPromise;
+    }
+
+    destroyYouTubeInstance() {
+      this.isPlayerReady = false;
+      this.currentState = -1;
+      if (this.player) {
+        try {
+          if (typeof this.player.destroy === 'function') {
+            this.player.destroy();
+          }
+        } catch {
+          // Ignore teardown errors
+        }
+        this.player = null;
+      }
     }
 
     cleanupLocalMedia() {
@@ -79,75 +100,87 @@
       }
     }
 
-    applyIframeReferrerPolicy() {
-      try {
-        const iframe = this.player?.getIframe?.();
-        if (iframe) {
-          iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
-          iframe.setAttribute('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture');
-        }
-      } catch {
-        // Ignore if iframe not ready yet
-      }
-    }
+    async loadVideo(videoId, options = {}) {
+      const autoplay = options.autoplay !== undefined ? Boolean(options.autoplay) : true;
+      const seq = ++this.frameSeq;
 
-    async loadVideo(videoId) {
       this.cleanupLocalMedia();
+      this.destroyYouTubeInstance();
       this.timerPlaying = false;
       this.mode = 'youtube';
 
       const container = document.getElementById(this.containerId);
-      if (container) container.style.display = '';
+      if (!container) return;
+      container.style.display = '';
+      container.innerHTML = '';
 
-      await this.ensureApiLoaded();
+      // Construct explicit <iframe> with referrerpolicy & permissions BEFORE assigning src
+      const iframe = document.createElement('iframe');
+      iframe.id = `yt-embed-frame-${seq}`;
+      iframe.title = 'YouTube video player';
+      iframe.width = '100%';
+      iframe.height = '100%';
+      iframe.setAttribute('frameborder', '0');
+      iframe.setAttribute('allowfullscreen', '');
+      iframe.setAttribute(
+        'allow',
+        'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share'
+      );
+      iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
 
-      if (!this.player) {
-        const playerVars = {
-          autoplay: 0,
-          controls: 1,
-          rel: 0,
-          modestbranding: 1,
-          playsinline: 1,
-          iv_load_policy: 3,
-          cc_load_policy: 0,
-        };
-        if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
-          playerVars.origin = window.location.origin;
+      const params = new URLSearchParams({
+        enablejsapi: '1',
+        playsinline: '1',
+        rel: '0',
+        iv_load_policy: '3',
+        cc_load_policy: '0',
+        autoplay: autoplay ? '1' : '0',
+      });
+      if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
+        params.set('origin', window.location.origin);
+      }
+      iframe.src = `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?${params.toString()}`;
+
+      container.appendChild(iframe);
+
+      try {
+        await this.ensureApiLoaded();
+      } catch {
+        if (seq === this.frameSeq) {
+          this.onError(150);
         }
-
-        this.player = new global.YT.Player(this.containerId, {
-          videoId,
-          width: '100%',
-          height: '100%',
-          playerVars,
-          events: {
-            onReady: () => {
-              this.isPlayerReady = true;
-              this.applyIframeReferrerPolicy();
-              this.setPlaybackRate(this.playbackRate);
-              this.startTickLoop();
-              this.onReady();
-            },
-            onStateChange: (event) => {
-              if (this.mode !== 'youtube') return;
-              this.currentState = event.data;
-              this.onStateChange(event.data);
-            },
-            onError: (event) => {
-              if (this.mode !== 'youtube') return;
-              this.onError(event.data);
-            },
-          },
-        });
-        this.applyIframeReferrerPolicy();
         return;
       }
 
-      if (this.isPlayerReady) {
-        this.player.cueVideoById({ videoId, startSeconds: 0 });
-        this.setPlaybackRate(this.playbackRate);
-        this.applyIframeReferrerPolicy();
-      }
+      if (seq !== this.frameSeq) return;
+
+      this.player = new global.YT.Player(iframe, {
+        events: {
+          onReady: (event) => {
+            if (seq !== this.frameSeq) return;
+            this.isPlayerReady = true;
+            this.setPlaybackRate(this.playbackRate);
+            this.startTickLoop();
+            this.onReady();
+            if (autoplay) {
+              try {
+                event.target.playVideo();
+              } catch {
+                // User can click play directly on iframe or controls
+              }
+            }
+          },
+          onStateChange: (event) => {
+            if (seq !== this.frameSeq || this.mode !== 'youtube') return;
+            this.currentState = event.data;
+            this.onStateChange(event.data);
+          },
+          onError: (event) => {
+            if (seq !== this.frameSeq || this.mode !== 'youtube') return;
+            this.onError(event.data);
+          },
+        },
+      });
     }
 
     /**
@@ -155,19 +188,17 @@
      * mounted cleanly inside the player card.
      */
     loadLocalMedia(file, wrapperEl) {
-      if (this.player && this.isPlayerReady) {
-        try {
-          this.player.pauseVideo();
-        } catch {
-          // Ignore
-        }
-      }
+      this.frameSeq++;
+      this.destroyYouTubeInstance();
       this.cleanupLocalMedia();
       this.timerPlaying = false;
       this.mode = 'local';
 
-      const ytEl = this.player?.getIframe?.() || document.getElementById(this.containerId);
-      if (ytEl) ytEl.style.display = 'none';
+      const container = document.getElementById(this.containerId);
+      if (container) {
+        container.innerHTML = '';
+        container.style.display = 'none';
+      }
 
       const isAudioOnly = file.type.startsWith('audio/');
       const el = document.createElement(isAudioOnly ? 'audio' : 'video');
@@ -176,13 +207,14 @@
       el.controls = true;
       el.playbackRate = this.playbackRate;
       el.style.width = '100%';
-      el.style.height = isAudioOnly ? '56px' : '100%';
+      el.style.height = isAudioOnly ? '54px' : '100%';
       el.style.objectFit = 'contain';
       if (isAudioOnly) {
         el.style.position = 'absolute';
-        el.style.bottom = '18px';
-        el.style.left = '24px';
-        el.style.width = 'calc(100% - 48px)';
+        el.style.bottom = '16px';
+        el.style.left = '20px';
+        el.style.width = 'calc(100% - 40px)';
+        el.style.zIndex = '5';
       }
 
       el.addEventListener('play', () => this.onStateChange(1));
@@ -196,17 +228,19 @@
     }
 
     /**
-     * Enables built-in timed karaoke practice mode without requiring an embedded video.
+     * Enables Cover-Art Visualizer + Timed Karaoke mode without requiring an embedded video.
      */
     enableTimerOnlyMode(durationSeconds = 240) {
-      if (this.player && this.isPlayerReady) {
-        try {
-          this.player.pauseVideo();
-        } catch {
-          // Ignore
-        }
-      }
+      this.frameSeq++;
+      this.destroyYouTubeInstance();
       this.cleanupLocalMedia();
+
+      const container = document.getElementById(this.containerId);
+      if (container) {
+        container.innerHTML = '';
+        container.style.display = 'none';
+      }
+
       this.mode = 'timer';
       this.timerDuration = durationSeconds > 0 ? durationSeconds : 240;
       this.timerTime = 0;
@@ -372,11 +406,7 @@
     destroy() {
       this.stopTickLoop();
       this.cleanupLocalMedia();
-      if (this.player && typeof this.player.destroy === 'function') {
-        this.player.destroy();
-      }
-      this.player = null;
-      this.isPlayerReady = false;
+      this.destroyYouTubeInstance();
     }
   }
 

@@ -402,52 +402,97 @@ async function searchYouTubeVideos(query) {
   }
 }
 
+async function searchPipedVideos(query) {
+  if (!query || !query.trim()) return [];
+  try {
+    const res = await fetch(
+      `https://api.piped.private.coffee/search?q=${encodeURIComponent(query.trim())}&filter=videos`,
+      { signal: AbortSignal.timeout(7000) }
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    const items = Array.isArray(data?.items) ? data.items : [];
+    return items
+      .map((it) => {
+        const vid = String(it.url || '').split('v=')[1]?.split('&')[0] || '';
+        const duration = Number(it.duration) || 0;
+        return {
+          videoId: vid,
+          title: it.title || '',
+          author: it.uploaderName || 'YouTube',
+          duration,
+          thumbnail: `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+        };
+      })
+      .filter((it) => it.videoId && it.title && it.duration >= 45 && it.duration <= 900);
+  } catch {
+    return [];
+  }
+}
+
 async function checkVideoEmbeddable(videoId) {
-  const { playerResponse } = await fetchWatchPageData(videoId);
-  if (!playerResponse) return { videoId, embeddable: false };
-  const ps = playerResponse.playabilityStatus || {};
-  const embeddable = ps.status === 'OK' && ps.playableInEmbed !== false;
-  const duration = parseInt(playerResponse.videoDetails?.lengthSeconds || '0', 10) || 0;
-  return { videoId, embeddable, duration };
+  const [oembed, watchData] = await Promise.all([
+    fetchOEmbed(videoId),
+    fetchWatchPageData(videoId),
+  ]);
+  if (!oembed) return { videoId, embeddable: false, duration: 0 };
+
+  const ps = watchData.playerResponse?.playabilityStatus;
+  if (ps && ps.playableInEmbed === false) {
+    return { videoId, embeddable: false, duration: 0 };
+  }
+  const duration = parseInt(watchData.playerResponse?.videoDetails?.lengthSeconds || '0', 10) || 0;
+  return { videoId, embeddable: true, duration };
 }
 
 /**
- * Searches YouTube for alternative uploads of the same song (e.g., Lyric / Audio videos)
- * whose owners explicitly allow external embedding (playableInEmbed === true),
- * prioritizing uploads whose duration matches the original song so synced lyrics stay aligned.
+ * Searches YouTube for alternative uploads of the same song (prioritizing non-VEVO Lyric / Audio videos)
+ * whose owners allow external embedding.
  */
 async function findEmbeddableAlternatives(query, targetDuration = 0, excludeVideoId = '') {
   const baseQuery = String(query || '').trim();
   if (!baseQuery) return [];
 
-  const [lyricResults, audioResults] = await Promise.all([
+  const [pipedLyrics, pipedGeneral, ytLyrics] = await Promise.all([
+    searchPipedVideos(`${baseQuery} lyrics`),
+    searchPipedVideos(baseQuery),
     searchYouTubeVideos(`${baseQuery} lyrics`),
-    searchYouTubeVideos(`${baseQuery} audio`),
   ]);
 
-  const seen = new Set([excludeVideoId].filter(Boolean));
+  const seen = new Set(String(excludeVideoId || '').split(',').map((s) => s.trim()).filter(Boolean));
   const combined = [];
-  for (const item of [...lyricResults, ...audioResults]) {
+  for (const item of [...pipedLyrics, ...ytLyrics, ...pipedGeneral]) {
     if (!item.videoId || seen.has(item.videoId)) continue;
     seen.add(item.videoId);
     combined.push(item);
   }
 
-  // Rank candidates: prefer matching duration and lyric/audio uploads, penalize remixes/live/covers/1h loops
+  // Rank candidates: strongly prefer non-VEVO Lyric uploads so record-label VEVO domain restrictions don't block playback
   const scored = combined
     .map((item) => {
       let score = 0;
       const lower = item.title.toLowerCase();
-      if (/\b(?:lyrics?|letra|audio)\b/.test(lower)) score += 30;
-      if (/\b(?:remix|cover|karaoke|instrumental|slowed|reverb|nightcore|sped up|live|concert|1 hour|loop)\b/.test(lower)) {
-        score -= 45;
+      const authorLower = String(item.author || '').toLowerCase();
+
+      if (/\b(?:lyrics?|letra)\b/.test(lower)) score += 38;
+      if (/\baudio\b/.test(lower)) score += 18;
+      if (authorLower.endsWith('vevo')) score -= 35;
+      if (/\b(?:official\s*video|music\s*video|short\s*film)\b/.test(lower)) score -= 22;
+      if (
+        /\b(?:remix|cover|karaoke|instrumental|slowed|reverb|nightcore|sped up|live|concert|piano|acoustic|1 hour|loop|extended|movie|fan\s*made|remake)\b/.test(
+          lower
+        )
+      ) {
+        score -= 55;
       }
-      if (targetDuration > 0 && item.duration > 0) {
+      if (targetDuration > 0 && item.duration > 0 && targetDuration < 330) {
         const diff = Math.abs(item.duration - targetDuration);
-        if (diff <= 4) score += 40;
-        else if (diff <= 10) score += 25;
-        else if (diff <= 20) score += 10;
-        else score -= Math.min(40, diff / 2);
+        if (diff <= 4) score += 32;
+        else if (diff <= 10) score += 20;
+        else if (diff <= 20) score += 8;
+        else score -= Math.min(35, diff / 2);
+      } else if (item.duration >= 120 && item.duration <= 310) {
+        score += 16;
       }
       return { item, score };
     })

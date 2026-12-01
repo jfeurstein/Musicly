@@ -176,7 +176,7 @@
     let title = String(rawTitle || '').trim();
 
     const noiseTagPattern =
-      /[\(\[\{][^)\]\}]*(?:official|video|audio|lyric|lyrics|visualizer|hd|4k|uhd|remaster|remastered|mv|m\/v|live|vevo|sub|español|espanol|traducida|letra|explicit|clean|hq|full|version|ver\.|clip|prod\.|music\s*video)[^)\]\}]*[\)\]\}]/gi;
+      /[\(\[\{][^)\]\}]*(?:official|video|audio|lyric|lyrics|visualizer|hd|4k|uhd|remaster|remastered|mv|m\/v|live|vevo|sub|español|espanol|traducida|letra|explicit|clean|hq|full|version|ver\.|clip|prod\.|music\s*video|short\s*film|animation|animated|crunchyroll|pictures|ost|soundtrack|theme|opening|ending)[^)\]\}]*[\)\]\}]/gi;
 
     title = title.replace(noiseTagPattern, ' ');
     title = title.replace(/#\S+/g, ' ');
@@ -184,50 +184,67 @@
     title = title.replace(/["'“”]/g, ' ');
     title = title.replace(/\s+/g, ' ').trim();
 
+    const strippedBrackets = title
+      .replace(/\((?:feat\.?|ft\.?|featuring)\s+([^)]+)\)/gi, ' $1 ')
+      .replace(/\[(?:feat\.?|ft\.?|featuring)\s+([^\]]+)\]/gi, ' $1 ')
+      .replace(/\([^()]*\)/g, ' ')
+      .replace(/\[[^\[\]]*\]/g, ' ')
+      .replace(/\{[^{}]*\}/g, ' ')
+      .replace(/\s+/g, ' ')
+      .replace(/[-–—\s]+$/, '')
+      .trim();
+
     const cleanAuthor = String(authorName || '')
       .replace(/\s*-\s*Topic$/i, '')
       .replace(/VEVO$/i, '')
       .replace(/\s*Official$/i, '')
       .trim();
 
+    const baseTitle = strippedBrackets || title;
     const queries = [];
-    if (title) {
-      queries.push(title);
+    const pushQuery = (q) => {
+      const norm = String(q || '').replace(/\s+/g, ' ').trim();
+      if (norm && !queries.some((existing) => existing.toLowerCase() === norm.toLowerCase())) {
+        queries.push(norm);
+      }
+    };
 
-      const withoutFeat = title
+    if (baseTitle) {
+      pushQuery(baseTitle);
+      if (title && title.toLowerCase() !== baseTitle.toLowerCase()) {
+        pushQuery(title);
+      }
+
+      const withoutFeat = baseTitle
         .replace(/\b(?:feat\.?|ft\.?|featuring)\b.*/i, '')
         .replace(/[-–—]/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
-      if (withoutFeat && withoutFeat.toLowerCase() !== title.toLowerCase()) {
-        queries.push(withoutFeat);
-      }
+      pushQuery(withoutFeat);
 
       if (
         cleanAuthor &&
-        !title.toLowerCase().includes(cleanAuthor.toLowerCase()) &&
-        !title.includes(' - ')
+        !baseTitle.toLowerCase().includes(cleanAuthor.toLowerCase()) &&
+        !baseTitle.includes(' - ')
       ) {
-        queries.unshift(`${cleanAuthor} ${title}`);
+        queries.unshift(`${cleanAuthor} ${baseTitle}`);
       }
 
-      const dashParts = title.split(/\s+[-–—]\s+/);
+      const dashParts = baseTitle.split(/\s+[-–—]\s+/);
       if (dashParts.length >= 2) {
         const trackOnly = dashParts.slice(1).join(' ').trim();
         const artistOnly = dashParts[0].split(/[,&]/)[0].trim();
         if (artistOnly && trackOnly) {
-          const simplified = `${artistOnly} ${trackOnly}`;
-          if (!queries.some((q) => q.toLowerCase() === simplified.toLowerCase())) {
-            queries.push(simplified);
-          }
+          pushQuery(`${artistOnly} ${trackOnly}`);
         }
       }
     }
 
     return {
-      cleanedTitle: title,
+      cleanedTitle: baseTitle,
       cleanAuthor,
-      queries: [...new Set(queries.filter(Boolean))],
+      isExtendedOrShortFilm: /\b(?:short\s*film|extended)\b/i.test(rawTitle),
+      queries,
     };
   }
 
@@ -362,7 +379,7 @@
       .filter((w) => w.length > 1);
   }
 
-  function scoreLrclibCandidate(item, queryTokens, targetDuration) {
+  function scoreLrclibCandidate(item, queryTokens, targetDuration, isExtendedOrShortFilm = false) {
     let score = 0;
     if (item.syncedLyrics && item.syncedLyrics.trim().length > 0) score += 100;
     else if (item.plainLyrics && item.plainLyrics.trim().length > 0) score += 10;
@@ -381,16 +398,40 @@
 
     if (targetDuration > 0 && Number.isFinite(item.duration)) {
       const diff = Math.abs(item.duration - targetDuration);
-      if (diff <= 3) score += 35;
-      else if (diff <= 8) score += 22;
+      if (diff <= 3) score += 38;
+      else if (diff <= 8) score += 24;
       else if (diff <= 15) score += 10;
-      else if (diff > 35) score -= 15;
+      else if (diff > 35) score -= 18;
+    } else if (isExtendedOrShortFilm && Number.isFinite(item.duration) && item.duration >= 300) {
+      score += 26;
     }
     return score;
   }
 
+  function pickBestLrclibForDuration(results, targetDuration) {
+    if (!Array.isArray(results) || results.length === 0 || !(targetDuration > 0)) return null;
+    const withLyrics = results.filter((r) => r && r.syncedLyrics);
+    if (withLyrics.length === 0) return null;
+
+    let best = null;
+    let bestDiff = Infinity;
+    for (const candidate of withLyrics) {
+      if (!Number.isFinite(candidate.duration) || candidate.duration <= 0) continue;
+      const diff = Math.abs(candidate.duration - targetDuration);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        best = candidate;
+      }
+    }
+    if (!best || bestDiff > 18) return null;
+    return {
+      match: best,
+      cues: parseLrc(best.syncedLyrics, targetDuration),
+    };
+  }
+
   async function searchLrclibDirect({ title = '', author = '', duration = 0, customQuery = '' }) {
-    const { cleanedTitle, queries } = cleanYouTubeTitleForSearch(title, author);
+    const { cleanedTitle, isExtendedOrShortFilm, queries } = cleanYouTubeTitleForSearch(title, author);
     const searchQueries = customQuery ? [customQuery.trim()] : queries;
 
     if (searchQueries.length === 0) {
@@ -423,7 +464,7 @@
     const ranked = rawResults
       .map((item) => ({
         item,
-        score: scoreLrclibCandidate(item, queryTokens, duration),
+        score: scoreLrclibCandidate(item, queryTokens, duration, isExtendedOrShortFilm),
       }))
       .sort((a, b) => b.score - a.score)
       .map(({ item }) => ({
@@ -460,6 +501,7 @@
         albumName: r.albumName,
         duration: r.duration,
         hasSynced: r.hasSynced,
+        syncedLyrics: r.syncedLyrics,
       })),
     };
   }
@@ -481,6 +523,82 @@
       },
       cues,
     };
+  }
+
+  async function fetchPipedSearchClient(query) {
+    if (!query || !query.trim()) return [];
+    try {
+      const res = await fetch(
+        `https://api.piped.private.coffee/search?q=${encodeURIComponent(query.trim())}&filter=videos`
+      );
+      if (!res.ok) return [];
+      const data = await res.json();
+      const items = Array.isArray(data?.items) ? data.items : [];
+      return items
+        .map((it) => {
+          const vid = String(it.url || '').split('v=')[1]?.split('&')[0] || '';
+          return {
+            videoId: vid,
+            title: it.title || '',
+            author: it.uploaderName || 'YouTube',
+            duration: Number(it.duration) || 0,
+            thumbnail: `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+          };
+        })
+        .filter((it) => it.videoId && it.title && it.duration >= 45 && it.duration <= 900);
+    } catch {
+      return [];
+    }
+  }
+
+  async function findEmbeddableAlternativesClient(rawQuery, targetDuration = 0, excludeIds = []) {
+    const cleaned = cleanYouTubeTitleForSearch(rawQuery).cleanedTitle || String(rawQuery || '').trim();
+    if (!cleaned) return [];
+
+    const [lyricsList, generalList] = await Promise.all([
+      fetchPipedSearchClient(`${cleaned} lyrics`),
+      fetchPipedSearchClient(cleaned),
+    ]);
+
+    const seen = new Set(Array.isArray(excludeIds) ? excludeIds : [excludeIds]);
+    const combined = [];
+    for (const item of [...lyricsList, ...generalList]) {
+      if (!item.videoId || seen.has(item.videoId)) continue;
+      seen.add(item.videoId);
+      combined.push(item);
+    }
+
+    return combined
+      .map((item) => {
+        let score = 0;
+        const lower = item.title.toLowerCase();
+        const authorLower = String(item.author || '').toLowerCase();
+
+        if (/\b(?:lyrics?|letra)\b/.test(lower)) score += 38;
+        if (/\baudio\b/.test(lower)) score += 18;
+        if (authorLower.endsWith('vevo')) score -= 35;
+        if (/\b(?:official\s*video|music\s*video|short\s*film)\b/.test(lower)) score -= 22;
+        if (
+          /\b(?:remix|cover|karaoke|instrumental|slowed|reverb|nightcore|sped up|live|concert|piano|acoustic|1 hour|loop|extended|movie|fan\s*made|remake)\b/.test(
+            lower
+          )
+        ) {
+          score -= 55;
+        }
+        if (targetDuration > 0 && item.duration > 0 && targetDuration < 330) {
+          const diff = Math.abs(item.duration - targetDuration);
+          if (diff <= 4) score += 32;
+          else if (diff <= 10) score += 20;
+          else if (diff <= 20) score += 8;
+          else score -= Math.min(35, diff / 2);
+        } else if (item.duration >= 120 && item.duration <= 310) {
+          score += 16;
+        }
+        return { item, score };
+      })
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 5)
+      .map(({ item }) => item);
   }
 
   async function fetchNoEmbedMetadata(videoId) {
@@ -563,6 +681,7 @@
           duration: lrclib.bestMatch?.duration || 0,
           thumbnail: meta?.thumbnail || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
         },
+        alternatives: [],
         activeSource: lrclib.available ? 'lrclib' : 'none',
         youtube: {
           available: false,
@@ -573,6 +692,17 @@
         lrclib,
       },
     };
+  }
+
+  async function findAlternativesHybrid(query, duration = 0, excludeIds = []) {
+    const excludeStr = Array.isArray(excludeIds) ? excludeIds.join(',') : String(excludeIds || '');
+    const apiRes = await tryApiJson(
+      `api/youtube/alternatives?q=${encodeURIComponent(query)}&duration=${encodeURIComponent(duration)}&exclude=${encodeURIComponent(excludeStr)}`
+    );
+    if (apiRes && apiRes.ok && Array.isArray(apiRes.data?.alternatives) && apiRes.data.alternatives.length > 0) {
+      return apiRes.data.alternatives;
+    }
+    return findEmbeddableAlternativesClient(query, duration, excludeIds);
   }
 
   async function searchLrclibHybrid(query, duration = 0) {
@@ -598,7 +728,10 @@
     cleanYouTubeTitleForSearch,
     parseLrc,
     parseSrtOrVtt,
+    pickBestLrclibForDuration,
     searchLrclibDirect,
+    findEmbeddableAlternativesClient,
+    findAlternativesHybrid,
     loadSongHybrid,
     searchLrclibHybrid,
     fetchLrclibTrackHybrid,

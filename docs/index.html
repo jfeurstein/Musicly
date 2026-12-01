@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
     <meta name="description" content="Musicly — Practica mecanografía con canciones de YouTube usando subtítulos sincronizados y LRCLIB." />
     <title>Musicly</title>
     <meta name="theme-color" content="#0F172A" />
@@ -102,9 +103,40 @@
             </div>
           </div>
 
-          <!-- Embedded YouTube Player -->
+          <!-- Embedded YouTube Player + Cover Art Visualizer Stage -->
           <div class="player-wrapper hidden" id="playerWrapper">
-            <div id="ytPlayerContainer"></div>
+            <div id="ytPlayerContainer" class="yt-player-container"></div>
+
+            <div class="visualizer-stage hidden" id="visualizerStage">
+              <img src="" alt="" class="visualizer-bg" id="visualizerBg" aria-hidden="true" />
+              <div class="visualizer-content">
+                <div class="visualizer-cover-wrap">
+                  <img src="" alt="Portada de la canción" class="visualizer-cover" id="visualizerCover" />
+                  <div class="eq-bars" id="visualizerEq" aria-hidden="true">
+                    <span></span><span></span><span></span><span></span><span></span>
+                  </div>
+                </div>
+                <div class="visualizer-meta">
+                  <span class="visualizer-badge" id="visualizerBadge">Modo Karaoke Sincronizado</span>
+                  <h2 class="visualizer-title" id="visualizerTitle"></h2>
+                  <p class="visualizer-artist" id="visualizerArtist"></p>
+                  <div class="visualizer-actions">
+                    <a
+                      href="#"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="btn-secondary btn-anim"
+                      id="visualizerOpenYtBtn"
+                    >
+                      YouTube ↗
+                    </a>
+                    <button type="button" class="btn-secondary btn-anim" id="visualizerLocalBtn" data-i18n="loadLocalMediaBtn">
+                      Cargar MP3 / MP4 local
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
 
           <!-- Floating Skip Intro / Skip Long Gap Button -->
