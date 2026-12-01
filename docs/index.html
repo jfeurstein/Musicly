@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="Musicly — Practica mecanografía con canciones de YouTube usando subtítulos sincronizados y LRCLIB." />
     <title>Musicly</title>
+    <meta name="theme-color" content="#0F172A" />
+    <link rel="manifest" href="manifest.json" />
     <link rel="icon" type="image/png" href="assets/icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -125,13 +127,27 @@
 
           <!-- Embed Restricted Error Overlay -->
           <div class="card-overlay hidden" id="embedErrorOverlay">
-            <p class="overlay-title" data-i18n="embedErrorTitle">El video no permite reproducción embebida</p>
-            <p class="overlay-text" data-i18n="embedErrorBody">
-              El propietario de este video restringió la reproducción externa. Puedes elegir otro video.
+            <p class="overlay-title" id="embedErrorTitle" data-i18n="embedErrorTitle">
+              Este video restringe la reproducción embebida
             </p>
-            <button type="button" class="btn-primary btn-anim" id="embedChangeBtn" data-i18n="changeVideo">
-              Cambiar video
-            </button>
+            <p class="overlay-text" id="embedErrorBody" data-i18n="embedErrorBody">
+              Muchas discográficas bloquean sus videos oficiales en páginas externas. Musicly puede buscar una versión alternativa reproducible (Lyrics/Audio) o puedes usar audio local o el temporizador.
+            </p>
+            <div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 4px;">
+              <button type="button" class="btn-primary btn-anim" id="embedFindAltBtn" data-i18n="findAltBtn">
+                Buscar versión reproducible
+              </button>
+              <button type="button" class="btn-secondary btn-anim" id="embedLocalMediaBtn" data-i18n="loadLocalMediaBtn">
+                Cargar MP3 / MP4 local
+              </button>
+              <button type="button" class="btn-secondary btn-anim" id="embedTimerBtn" data-i18n="timerOnlyBtn">
+                Practicar con temporizador
+              </button>
+              <button type="button" class="btn-secondary btn-anim" id="embedChangeBtn" data-i18n="changeVideo">
+                Cambiar video
+              </button>
+            </div>
+            <input type="file" id="localMediaFileInput" accept="audio/*,video/*" class="hidden" />
           </div>
         </section>
 
@@ -392,6 +408,13 @@
           </form>
           <div class="song-list" id="lrclibResultsList"></div>
         </div>
+
+        <div style="display: flex; justify-content: flex-end; padding-top: 4px; border-top: 1px solid var(--border);">
+          <input type="file" id="subtitleFileInput" accept=".lrc,.srt,.vtt,.txt" class="hidden" />
+          <button type="button" class="btn-secondary btn-anim" id="btnImportSubFile" data-i18n="importSubBtn">
+            Importar archivo .lrc / .srt / .vtt
+          </button>
+        </div>
       </div>
     </div>
 
@@ -534,6 +557,7 @@
 
     <script src="js/i18n.js"></script>
     <script src="js/typingEngine.js"></script>
+    <script src="js/lyricsClient.js"></script>
     <script src="js/playerAdapter.js"></script>
     <script src="js/app.js"></script>
   </body>

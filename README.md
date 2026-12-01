@@ -1,53 +1,43 @@
 # Musicly
 
-Aplicación de escritorio para **Linux** diseñada para practicar mecanografía al ritmo de canciones de YouTube usando subtítulos sincronizados y respaldo automático con **LRCLIB**.
+Aplicación web para practicar mecanografía al ritmo de canciones de YouTube usando subtítulos sincronizados y respaldo automático con **LRCLIB**.
+
+- **Página web en línea (GitHub Pages)**: https://jfeurstein.github.io/Musicly/
+- **Modo local sin dependencias** (incluye extracción directa de subtítulos de YouTube + LRCLIB): solo requiere Node.js, **sin Electron ni `npm install`**.
 
 ## Características
 
-- **Logo e identidad propios**: Teclado con clave de sol arriba e interfaz moderna para Linux.
+- **Logo e identidad propios**: Teclado con clave de sol arriba e interfaz adaptable.
 - **Dos temas completos**:
   - **Tema oscuro**: Primario `#0F172A`, Secundario `#94A3B8`, Terciario `#10B981`.
   - **Tema blanco**: Primario `#F3F4F6`, Secundario `#4B5563`, Terciario `#2563EB`.
-- **Animaciones táctiles**: Botones que crecen al pasar el cursor y se hunden suavemente al hacer clic, transiciones entre versos y cursor animado.
-- **Limpieza inteligente de letras**: Ignora notas musicales (`♪`, `♫`, `♬`), ruidos de fondo y ecos entre paréntesis o corchetes `(...)` / `[...]`, respetando siempre mayúsculas, apóstrofes, acentos, comas, puntos y signos.
-- **YouTube + LRCLIB listos en paralelo**: Al pegar un enlace de YouTube se cargan los subtítulos del video y al mismo tiempo se busca la letra sincronizada en **LRCLIB** usando el título de la canción, activándola automáticamente si el video no cuenta con subtítulos o permitiéndote alternar entre ambas fuentes con un clic.
-- **Modo Karaoke**: Espera al final de cada frase, pausa automáticamente el video si aún no terminas de escribirla y reanuda automáticamente en cuanto completas la última letra.
-- **Saltar intros y pausas largas**: Botón flotante (`Tab`) y modo de salto automático para omitir intros o silencios largos entre versos.
-- **Barra horizontal inferior**: Acceso rápido con iconos para seleccionar video, reiniciar canción, cambiar fuente de letra (YouTube / LRCLIB), saltar intros, personalizar fuente y tamaño, cambiar idioma (ES / EN), cambiar tema y ajustar velocidad/opciones.
+- **Animaciones táctiles**: Botones que crecen al pasar el cursor y se hunden al hacer clic, transiciones entre frases y cursor animado.
+- **Limpieza inteligente de letras**: Ignora notas musicales (`♪`, `♫`, `♬`), ruidos de fondo y ecos entre paréntesis o corchetes `(...)` / `[...]`, respetando mayúsculas, apóstrofes, acentos, comas y puntos.
+- **Subtítulos de YouTube + LRCLIB**: Busca automáticamente en **LRCLIB** con el título de YouTube (y extrae subtítulos directos de YouTube al ejecutar localmente), además de permitir importar archivos `.lrc`, `.srt` o `.vtt`.
+- **Modo Karaoke**: Pausa automáticamente al terminar cada frase hasta que termines de escribirla y reanuda automáticamente al completarla.
+- **Saltar intros y pausas largas**: Botón flotante (`Tab`) y opción de salto automático.
+- **Barra horizontal inferior**: Accesos rápidos para seleccionar video, reiniciar canción, cambiar fuente de letra, saltar intros, personalizar fuente y tamaño, cambiar idioma (`ES` / `EN`), cambiar tema y ajustar velocidad/opciones.
 
-## Requisitos en Linux
+## Uso
 
-- **Node.js 20+** y **npm**
-- *(Opcional)* `yt-dlp` instalado en el sistema como extractor adicional de subtítulos de YouTube.
+### Opción 1: Abrir directamente en la web (sin instalar nada)
 
-## Instalación y ejecución
+Abre **https://jfeurstein.github.io/Musicly/** en cualquier navegador.
+
+### Opción 2: Ejecutar localmente en Linux (0 dependencias, incluye subtítulos directos de YouTube)
 
 ```bash
-npm install
+git clone https://github.com/jfeurstein/Musicly.git
+cd Musicly
 npm start
 ```
 
-> **Nota para npm 12+**: Si npm bloquea el script `postinstall` de Electron, aprueba la descarga del binario con:
-> ```bash
-> npm install-scripts approve electron
-> npm rebuild electron
-> ```
-> También puedes ejecutar la interfaz local directamente en tu navegador con:
-> ```bash
-> npm run web
-> ```
+Esto inicia el servidor local con Node.js (sin instalar paquetes) y abre automáticamente Musicly en tu navegador.
 
-### Instalar acceso directo en el menú de aplicaciones de Linux
+### Acceso directo en el menú de aplicaciones de Linux (opcional)
 
 ```bash
-chmod +x scripts/install-desktop.sh
 ./scripts/install-desktop.sh
-```
-
-### Empaquetar para Linux (`.AppImage` y `.deb`)
-
-```bash
-npm run build:linux
 ```
 
 ## Pruebas

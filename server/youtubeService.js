@@ -328,6 +328,148 @@ function chooseBestTrack(tracks, preferredLang = '') {
   return pool[0];
 }
 
+function parseDurationText(text) {
+  if (!text || typeof text !== 'string') return 0;
+  const parts = text.trim().split(':').map((p) => parseInt(p, 10));
+  if (parts.some((n) => !Number.isFinite(n))) return 0;
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  return 0;
+}
+
+function collectVideoRenderers(node, out = []) {
+  if (!node || typeof node !== 'object' || out.length >= 20) return out;
+  if (node.videoRenderer && node.videoRenderer.videoId) {
+    const vr = node.videoRenderer;
+    const title =
+      vr.title?.runs?.map((r) => r.text).join('') || vr.title?.simpleText || '';
+    const author =
+      vr.ownerText?.runs?.map((r) => r.text).join('') ||
+      vr.longBylineText?.runs?.map((r) => r.text).join('') ||
+      'YouTube';
+    const durText = vr.lengthText?.simpleText || '';
+    const duration = parseDurationText(durText);
+    if (title && duration >= 45 && duration <= 900) {
+      out.push({
+        videoId: vr.videoId,
+        title,
+        author,
+        duration,
+        thumbnail: `https://i.ytimg.com/vi/${vr.videoId}/hqdefault.jpg`,
+      });
+    }
+    return out;
+  }
+
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      collectVideoRenderers(item, out);
+      if (out.length >= 20) break;
+    }
+  } else {
+    for (const val of Object.values(node)) {
+      if (val && typeof val === 'object') {
+        collectVideoRenderers(val, out);
+        if (out.length >= 20) break;
+      }
+    }
+  }
+  return out;
+}
+
+async function searchYouTubeVideos(query) {
+  if (!query || !query.trim()) return [];
+  try {
+    const res = await fetch(
+      `https://www.youtube.com/results?search_query=${encodeURIComponent(query.trim())}&hl=en`,
+      {
+        headers: {
+          'User-Agent': BROWSER_UA,
+          'Accept-Language': 'en-US,en;q=0.9,es;q=0.8',
+        },
+        signal: AbortSignal.timeout(9000),
+      }
+    );
+    if (!res.ok) return [];
+    const html = await res.text();
+    const initialData =
+      extractBalancedJson(html, 'var ytInitialData = ') ||
+      extractBalancedJson(html, 'ytInitialData = ');
+    if (!initialData) return [];
+    return collectVideoRenderers(initialData, []);
+  } catch {
+    return [];
+  }
+}
+
+async function checkVideoEmbeddable(videoId) {
+  const { playerResponse } = await fetchWatchPageData(videoId);
+  if (!playerResponse) return { videoId, embeddable: false };
+  const ps = playerResponse.playabilityStatus || {};
+  const embeddable = ps.status === 'OK' && ps.playableInEmbed !== false;
+  const duration = parseInt(playerResponse.videoDetails?.lengthSeconds || '0', 10) || 0;
+  return { videoId, embeddable, duration };
+}
+
+/**
+ * Searches YouTube for alternative uploads of the same song (e.g., Lyric / Audio videos)
+ * whose owners explicitly allow external embedding (playableInEmbed === true),
+ * prioritizing uploads whose duration matches the original song so synced lyrics stay aligned.
+ */
+async function findEmbeddableAlternatives(query, targetDuration = 0, excludeVideoId = '') {
+  const baseQuery = String(query || '').trim();
+  if (!baseQuery) return [];
+
+  const [lyricResults, audioResults] = await Promise.all([
+    searchYouTubeVideos(`${baseQuery} lyrics`),
+    searchYouTubeVideos(`${baseQuery} audio`),
+  ]);
+
+  const seen = new Set([excludeVideoId].filter(Boolean));
+  const combined = [];
+  for (const item of [...lyricResults, ...audioResults]) {
+    if (!item.videoId || seen.has(item.videoId)) continue;
+    seen.add(item.videoId);
+    combined.push(item);
+  }
+
+  // Rank candidates: prefer matching duration and lyric/audio uploads, penalize remixes/live/covers/1h loops
+  const scored = combined
+    .map((item) => {
+      let score = 0;
+      const lower = item.title.toLowerCase();
+      if (/\b(?:lyrics?|letra|audio)\b/.test(lower)) score += 30;
+      if (/\b(?:remix|cover|karaoke|instrumental|slowed|reverb|nightcore|sped up|live|concert|1 hour|loop)\b/.test(lower)) {
+        score -= 45;
+      }
+      if (targetDuration > 0 && item.duration > 0) {
+        const diff = Math.abs(item.duration - targetDuration);
+        if (diff <= 4) score += 40;
+        else if (diff <= 10) score += 25;
+        else if (diff <= 20) score += 10;
+        else score -= Math.min(40, diff / 2);
+      }
+      return { item, score };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 7);
+
+  const checks = await Promise.all(scored.map(({ item }) => checkVideoEmbeddable(item.videoId)));
+
+  const embeddable = [];
+  for (let i = 0; i < scored.length; i++) {
+    if (checks[i]?.embeddable) {
+      const candidate = scored[i].item;
+      embeddable.push({
+        ...candidate,
+        duration: checks[i].duration || candidate.duration,
+      });
+    }
+  }
+
+  return embeddable.slice(0, 5);
+}
+
 async function fetchYouTubeVideoAndCaptions(videoId, preferredLang = '') {
   const [oembed, watchData] = await Promise.all([
     fetchOEmbed(videoId),
@@ -343,6 +485,9 @@ async function fetchYouTubeVideoAndCaptions(videoId, preferredLang = '') {
   let duration = parseInt(videoDetails.lengthSeconds || '0', 10) || 0;
   const thumbnail =
     oembed?.thumbnail_url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+
+  const watchStatus = watchPr?.playabilityStatus;
+  const playableInEmbed = watchStatus ? watchStatus.playableInEmbed !== false : true;
 
   // Priority: InnerTube ANDROID tracks -> Watch Page tracks -> yt-dlp fallback
   let tracks = normalizeTrackList(androidPr);
@@ -385,6 +530,7 @@ async function fetchYouTubeVideoAndCaptions(videoId, preferredLang = '') {
       author: author || 'YouTube',
       duration,
       thumbnail,
+      playableInEmbed,
     },
     youtube: {
       available: cues.length > 0,
@@ -407,4 +553,5 @@ module.exports = {
   downloadCaptionTrack,
   parseJson3TimedText,
   parseXmlTimedText,
+  findEmbeddableAlternatives,
 };

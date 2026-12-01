@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { TypingEngine } = require('../renderer/js/typingEngine');
+const { TypingEngine } = require('../docs/js/typingEngine');
 
 const SAMPLE_CUES = [
   { index: 0, startTime: 14.0, endTime: 18.0, text: "I'd say, ¡Hola!" },

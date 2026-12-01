@@ -3,6 +3,7 @@
 
   const { createI18n } = window.MusiclyI18n;
   const { TypingEngine } = window.MusiclyTypingEngine;
+  const lyricsClient = window.MusiclyLyricsClient;
   const { YouTubePlayerAdapter } = window.MusiclyPlayerAdapter;
 
   const STORAGE_KEY = 'musicly_preferences_v1';
@@ -109,7 +110,11 @@
   });
 
   const state = {
-    song: null, // Full response from /api/song
+    song: null,
+    runtimeMode: 'backend', // 'backend' | 'static'
+    needsPlayerMetadataFallback: false,
+    triedAlternativeIds: new Set(),
+    activePlaybackVideoId: null,
     activeSource: 'none', // 'youtube' | 'lrclib' | 'none'
     selectedYtTrackId: null,
     selectedLrclibId: null,
@@ -137,7 +142,12 @@
     skipFloatingLabel: document.getElementById('skipFloatingLabel'),
     loadingOverlay: document.getElementById('loadingOverlay'),
     embedErrorOverlay: document.getElementById('embedErrorOverlay'),
+    embedErrorBody: document.getElementById('embedErrorBody'),
+    embedFindAltBtn: document.getElementById('embedFindAltBtn'),
+    embedLocalMediaBtn: document.getElementById('embedLocalMediaBtn'),
+    embedTimerBtn: document.getElementById('embedTimerBtn'),
     embedChangeBtn: document.getElementById('embedChangeBtn'),
+    localMediaFileInput: document.getElementById('localMediaFileInput'),
 
     statLine: document.getElementById('statLine'),
     statWpm: document.getElementById('statWpm'),
@@ -193,6 +203,8 @@
     lrclibSearchForm: document.getElementById('lrclibSearchForm'),
     lrclibSearchInput: document.getElementById('lrclibSearchInput'),
     lrclibResultsList: document.getElementById('lrclibResultsList'),
+    subtitleFileInput: document.getElementById('subtitleFileInput'),
+    btnImportSubFile: document.getElementById('btnImportSubFile'),
 
     typographyModal: document.getElementById('typographyModal'),
     fontOptionsGrid: document.getElementById('fontOptionsGrid'),
@@ -219,21 +231,109 @@
     btnCompleteChoose: document.getElementById('btnCompleteChoose'),
   };
 
+  async function tryPlayerMetadataFallback() {
+    if (!state.needsPlayerMetadataFallback || !state.song) return;
+    const vd = player.getVideoData();
+    if (!vd || !vd.title) return;
+
+    state.needsPlayerMetadataFallback = false;
+    state.song.video.title = vd.title;
+    if (vd.author) state.song.video.author = vd.author;
+    const dur = player.getDuration() || state.duration || 0;
+    if (dur > 0) state.song.video.duration = dur;
+    dom.headerSongTitle.textContent = vd.title;
+
+    saveRecentSong({
+      videoId: state.song.video.videoId,
+      title: vd.title,
+      author: state.song.video.author,
+      url: `https://www.youtube.com/watch?v=${state.song.video.videoId}`,
+    });
+
+    const lrc = await lyricsClient.searchLrclibDirect({
+      title: vd.title,
+      author: state.song.video.author,
+      duration: dur,
+    });
+    state.song.lrclib = lrc;
+    state.selectedLrclibId = lrc.bestMatch?.id || null;
+    dom.lrclibSearchInput.value = lrc.queryUsed || vd.title;
+
+    if (lrc.available && lrc.cues.length > 0 && state.activeSource === 'none') {
+      activateCues('lrclib', lrc.cues);
+      showToast(i18n.t('autoFallbackLrclib'), 3800);
+    }
+    renderSourceModalContent();
+    updateHeaderSourcePill();
+  }
+
+  async function tryFindAndPlayEmbeddableAlternative(manualTrigger = false) {
+    if (!state.song) return false;
+
+    const currentId = state.activePlaybackVideoId || state.song.video.videoId;
+    if (currentId) state.triedAlternativeIds.add(currentId);
+
+    // 1. Check already-fetched alternatives first
+    let nextAlt = (state.song.alternatives || []).find(
+      (a) => a.videoId && !state.triedAlternativeIds.has(a.videoId)
+    );
+
+    // 2. Otherwise ask backend to search for embeddable Lyric/Audio uploads of this song
+    if (!nextAlt && state.runtimeMode === 'backend') {
+      dom.embedErrorOverlay.classList.remove('hidden');
+      dom.embedErrorBody.textContent = i18n.t('searchingAlt');
+      try {
+        const q = state.song.video.title || state.song.lrclib?.queryUsed || '';
+        const res = await fetch(
+          `api/youtube/alternatives?q=${encodeURIComponent(q)}&duration=${encodeURIComponent(state.duration || 0)}&exclude=${encodeURIComponent(currentId || '')}`
+        );
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data.alternatives) && data.alternatives.length > 0) {
+            state.song.alternatives = data.alternatives;
+            nextAlt = data.alternatives.find(
+              (a) => a.videoId && !state.triedAlternativeIds.has(a.videoId)
+            );
+          }
+        }
+      } catch {
+        // Fall through to manual fallback overlay
+      }
+    }
+
+    if (nextAlt) {
+      state.triedAlternativeIds.add(nextAlt.videoId);
+      state.activePlaybackVideoId = nextAlt.videoId;
+      dom.embedErrorOverlay.classList.add('hidden');
+      await player.loadVideo(nextAlt.videoId);
+      showToast(i18n.t('autoSwitchedAlt'), 4200);
+      return true;
+    }
+
+    dom.embedErrorBody.textContent = manualTrigger
+      ? i18n.t('noAltFound')
+      : i18n.t('embedErrorBody');
+    dom.embedErrorOverlay.classList.remove('hidden');
+    return false;
+  }
+
   // YouTube Player Controller
   const player = new YouTubePlayerAdapter({
     containerId: 'ytPlayerContainer',
     onReady: () => {
       player.setPlaybackRate(prefs.playbackRate);
+      tryPlayerMetadataFallback();
     },
     onStateChange: (ytState) => {
-      const playing = window.YT && ytState === window.YT.PlayerState.PLAYING;
+      const playing = ytState === 1 || (window.YT && ytState === window.YT.PlayerState.PLAYING);
       state.isPlaying = Boolean(playing);
       updatePlayPauseIcon();
+      tryPlayerMetadataFallback();
     },
     onError: (code) => {
-      // YouTube error 101 / 150 / 153 = embedding restricted
+      // YouTube error 101 / 150 / 153 = embedding restricted by owner or player config
       if (code === 101 || code === 150 || code === 153) {
-        dom.embedErrorOverlay.classList.remove('hidden');
+        tryFindAndPlayEmbeddableAlternative(false);
       }
     },
     onTick: ({ currentTime, duration, isPlaying }) => {
@@ -624,23 +724,26 @@
     dom.loadingOverlay.classList.remove('hidden');
 
     try {
-      const res = await fetch(
-        `/api/song?url=${encodeURIComponent(trimmed)}&lang=${encodeURIComponent(i18n.getLang())}`
-      );
-      const data = await res.json();
+      const loaded = await lyricsClient.loadSongHybrid(trimmed, i18n.getLang());
 
-      if (!res.ok) {
+      if (!loaded.ok) {
         dom.loadingOverlay.classList.add('hidden');
         if (!state.song) {
           dom.emptyMascot.classList.remove('hidden');
         }
         openModal(dom.urlModal);
         dom.urlErrorMsg.textContent =
-          data.error === 'INVALID_YOUTUBE_URL' ? i18n.t('invalidUrl') : data.message || i18n.t('loadError');
+          loaded.error === 'INVALID_YOUTUBE_URL'
+            ? i18n.t('invalidUrl')
+            : loaded.message || i18n.t('loadError');
         dom.urlErrorMsg.classList.remove('hidden');
         return;
       }
 
+      const data = loaded.data;
+      state.runtimeMode = loaded.mode || 'backend';
+      state.needsPlayerMetadataFallback = Boolean(loaded.needsPlayerMetadataFallback);
+      state.triedAlternativeIds = new Set();
       state.song = data;
       state.selectedYtTrackId = data.youtube?.selectedTrackId || null;
       state.selectedLrclibId = data.lrclib?.bestMatch?.id || null;
@@ -658,21 +761,32 @@
       dom.playerWrapper.classList.remove('hidden');
       setSongControlsEnabled(true);
 
-      // Load embedded YouTube player
-      await player.loadVideo(data.video.videoId);
+      // Load embedded YouTube player (using embeddable alternative automatically if official upload blocks embeds)
+      const playbackId = data.video.playbackVideoId || data.video.videoId;
+      state.activePlaybackVideoId = playbackId;
+      state.triedAlternativeIds.add(data.video.videoId);
+      state.triedAlternativeIds.add(playbackId);
+      await player.loadVideo(playbackId);
 
       // Activate best available source (YouTube CC if present, otherwise LRCLIB automatic fallback)
       if (data.activeSource === 'youtube' && data.youtube.cues.length > 0) {
         activateCues('youtube', data.youtube.cues);
-        if (data.lrclib.available) {
+        if (data.video.usingAlternative) {
+          showToast(i18n.t('autoSwitchedAlt'), 4200);
+        } else if (data.lrclib.available) {
           showToast(i18n.t('youtubeLoadedLrclibReady'), 3800);
         }
       } else if (data.lrclib.available && data.lrclib.cues.length > 0) {
         activateCues('lrclib', data.lrclib.cues);
-        showToast(i18n.t('autoFallbackLrclib'), 4200);
+        showToast(
+          data.video.usingAlternative ? i18n.t('autoSwitchedAlt') : i18n.t('autoFallbackLrclib'),
+          4200
+        );
       } else {
         activateCues('none', []);
-        showToast(i18n.t('noLyricsFound'), 4500);
+        if (!state.needsPlayerMetadataFallback) {
+          showToast(i18n.t('noLyricsFound'), 4500);
+        }
       }
 
       dom.lrclibSearchInput.value = data.lrclib?.queryUsed || data.video.title;
@@ -701,7 +815,8 @@
 
     // YouTube pane
     if (ytTracks.length === 0) {
-      dom.paneYoutube.innerHTML = `<p class="modal-desc">${escapeHtml(i18n.t('ytNoTracks'))}</p>`;
+      const msg = state.runtimeMode === 'static' ? i18n.t('ytStaticHint') : i18n.t('ytNoTracks');
+      dom.paneYoutube.innerHTML = `<p class="modal-desc">${escapeHtml(msg)}</p>`;
     } else {
       dom.paneYoutube.innerHTML = ytTracks
         .map((track) => {
@@ -762,7 +877,7 @@
     if (!state.song) return;
     try {
       const res = await fetch(
-        `/api/youtube/track?videoId=${encodeURIComponent(state.song.video.videoId)}&trackId=${encodeURIComponent(trackId)}`
+        `api/youtube/track?videoId=${encodeURIComponent(state.song.video.videoId)}&trackId=${encodeURIComponent(trackId)}`
       );
       const data = await res.json();
       if (!res.ok || !Array.isArray(data.cues) || data.cues.length === 0) {
@@ -785,11 +900,8 @@
   async function selectLrclibTrack(id) {
     if (!state.song) return;
     try {
-      const res = await fetch(
-        `/api/lrclib/track/${encodeURIComponent(id)}?duration=${encodeURIComponent(state.duration || 0)}`
-      );
-      const data = await res.json();
-      if (!res.ok || !Array.isArray(data.cues) || data.cues.length === 0) {
+      const data = await lyricsClient.fetchLrclibTrackHybrid(id, state.duration || 0);
+      if (!data || !Array.isArray(data.cues) || data.cues.length === 0) {
         showToast(i18n.t('lrclibNoResults'));
         return;
       }
@@ -810,10 +922,7 @@
     if (!query.trim()) return;
     dom.lrclibResultsList.innerHTML = `<p class="modal-desc">${escapeHtml(i18n.t('loadingSong'))}</p>`;
     try {
-      const res = await fetch(
-        `/api/lrclib/search?q=${encodeURIComponent(query.trim())}&duration=${encodeURIComponent(state.duration || 0)}`
-      );
-      const data = await res.json();
+      const data = await lyricsClient.searchLrclibHybrid(query.trim(), state.duration || 0);
       if (state.song) {
         state.song.lrclib = {
           ...state.song.lrclib,
@@ -985,6 +1094,30 @@
     openUrlModal();
   });
   dom.embedChangeBtn.addEventListener('click', openUrlModal);
+  dom.embedFindAltBtn.addEventListener('click', () => {
+    tryFindAndPlayEmbeddableAlternative(true);
+  });
+  dom.embedLocalMediaBtn.addEventListener('click', () => {
+    dom.localMediaFileInput.click();
+  });
+  dom.localMediaFileInput.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    dom.embedErrorOverlay.classList.add('hidden');
+    player.loadLocalMedia(file, dom.playerWrapper);
+    showToast(`${i18n.t('localMediaActive')}: ${file.name}`);
+    dom.typingInput.focus();
+    e.target.value = '';
+  });
+  dom.embedTimerBtn.addEventListener('click', () => {
+    dom.embedErrorOverlay.classList.add('hidden');
+    const lastEnd = engine.cues.length
+      ? engine.cues[engine.cues.length - 1].endTime + 4
+      : state.duration || 240;
+    player.enableTimerOnlyMode(Math.max(state.duration || 0, lastEnd));
+    showToast(i18n.t('timerModeActive'), 3800);
+    dom.typingInput.focus();
+  });
   dom.headerSourcePill.addEventListener('click', openSourceModal);
 
   // Skip floating button
@@ -1130,6 +1263,31 @@
   dom.lrclibSearchForm.addEventListener('submit', (e) => {
     e.preventDefault();
     searchLrclibManual(dom.lrclibSearchInput.value);
+  });
+
+  dom.btnImportSubFile.addEventListener('click', () => {
+    dom.subtitleFileInput.click();
+  });
+
+  dom.subtitleFileInput.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const cues = lyricsClient.parseSrtOrVtt(text, state.duration || 0);
+      if (cues.length === 0) {
+        showToast(i18n.t('importSubError'));
+      } else {
+        activateCues('lrclib', cues);
+        player.seekTo(0);
+        closeAllModals();
+        showToast(`${i18n.t('importSubSuccess')} (${cues.length})`);
+      }
+    } catch {
+      showToast(i18n.t('importSubError'));
+    } finally {
+      e.target.value = '';
+    }
   });
 
   // Typography Modal Events

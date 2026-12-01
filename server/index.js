@@ -4,14 +4,20 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { URL } = require('url');
+const { spawn } = require('child_process');
 const {
   extractVideoId,
   fetchYouTubeVideoAndCaptions,
   downloadCaptionTrack,
+  findEmbeddableAlternatives,
 } = require('./youtubeService');
-const { searchLrclib, fetchLrclibById } = require('./lrclibService');
+const {
+  cleanYouTubeTitleForSearch,
+  searchLrclib,
+  fetchLrclibById,
+} = require('./lrclibService');
 
-const RENDERER_DIR = path.join(__dirname, '..', 'renderer');
+const STATIC_DIR = path.join(__dirname, '..', 'docs');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -40,10 +46,10 @@ function sendJson(res, statusCode, payload) {
 
 function serveStaticFile(res, reqPath) {
   const safePath = reqPath === '/' ? '/index.html' : reqPath;
-  const resolved = path.resolve(RENDERER_DIR, `.${safePath}`);
+  const resolved = path.resolve(STATIC_DIR, `.${safePath}`);
 
-  // Prevent directory traversal outside renderer/
-  if (!resolved.startsWith(RENDERER_DIR)) {
+  // Prevent directory traversal outside docs/
+  if (!resolved.startsWith(STATIC_DIR)) {
     res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Forbidden');
     return;
@@ -99,12 +105,22 @@ async function handleApiRequest(req, res, parsedUrl) {
         tracks: trackMap,
       });
 
-      // Automatically search LRCLIB using the YouTube video title so it's always ready
-      const lrclibResult = await searchLrclib({
-        title: ytResult.video.title,
-        author: ytResult.video.author,
-        duration: ytResult.video.duration,
-      });
+      // Automatically search LRCLIB (and embeddable YouTube alternatives if this video restricts embeds)
+      const cleanedQuery = cleanYouTubeTitleForSearch(
+        ytResult.video.title,
+        ytResult.video.author
+      ).cleanedTitle || ytResult.video.title;
+
+      const [lrclibResult, alternatives] = await Promise.all([
+        searchLrclib({
+          title: ytResult.video.title,
+          author: ytResult.video.author,
+          duration: ytResult.video.duration,
+        }),
+        ytResult.video.playableInEmbed === false
+          ? findEmbeddableAlternatives(cleanedQuery, ytResult.video.duration, videoId)
+          : Promise.resolve([]),
+      ]);
 
       const activeSource = ytResult.youtube.available
         ? 'youtube'
@@ -112,8 +128,18 @@ async function handleApiRequest(req, res, parsedUrl) {
           ? 'lrclib'
           : 'none';
 
+      const playbackVideoId =
+        ytResult.video.playableInEmbed === false && alternatives.length > 0
+          ? alternatives[0].videoId
+          : videoId;
+
       return sendJson(res, 200, {
-        video: ytResult.video,
+        video: {
+          ...ytResult.video,
+          playbackVideoId,
+          usingAlternative: playbackVideoId !== videoId,
+        },
+        alternatives,
         activeSource,
         youtube: {
           available: ytResult.youtube.available,
@@ -138,6 +164,28 @@ async function handleApiRequest(req, res, parsedUrl) {
       return sendJson(res, 500, {
         error: 'SONG_LOAD_FAILED',
         message: error?.message || 'Failed to load song metadata and lyrics.',
+      });
+    }
+  }
+
+  // Find embeddable alternative YouTube uploads for songs whose official upload disables embedding
+  if (pathname === '/api/youtube/alternatives') {
+    const q = parsedUrl.searchParams.get('q') || '';
+    const duration = parseFloat(parsedUrl.searchParams.get('duration') || '0') || 0;
+    const exclude = parsedUrl.searchParams.get('exclude') || '';
+
+    if (!q.trim()) {
+      return sendJson(res, 400, { error: 'EMPTY_QUERY', message: 'Query is required.' });
+    }
+
+    try {
+      const cleaned = cleanYouTubeTitleForSearch(q).cleanedTitle || q.trim();
+      const alternatives = await findEmbeddableAlternatives(cleaned, duration, exclude);
+      return sendJson(res, 200, { query: cleaned, alternatives });
+    } catch (error) {
+      return sendJson(res, 500, {
+        error: 'ALTERNATIVES_FAILED',
+        message: error?.message || 'Could not search embeddable alternatives.',
       });
     }
   }
@@ -219,7 +267,7 @@ async function handleApiRequest(req, res, parsedUrl) {
 
 function createServer() {
   return http.createServer((req, res) => {
-    const parsedUrl = new URL(req.url, `http://${req.headers.host || '127.0.0.1'}`);
+    const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
 
     if (parsedUrl.pathname.startsWith('/api/')) {
       handleApiRequest(req, res, parsedUrl).catch((err) => {
@@ -241,17 +289,45 @@ function startServer(port = 0) {
       resolve({
         server,
         port: address.port,
-        url: `http://127.0.0.1:${address.port}`,
+        url: `http://localhost:${address.port}`,
       });
     });
   });
 }
 
+function openInBrowser(targetUrl) {
+  const cmd =
+    process.platform === 'darwin'
+      ? 'open'
+      : process.platform === 'win32'
+        ? 'cmd'
+        : 'xdg-open';
+  const args = process.platform === 'win32' ? ['/c', 'start', '', targetUrl] : [targetUrl];
+  try {
+    const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
+    child.unref();
+  } catch {
+    // Ignore if no desktop opener is installed
+  }
+}
+
 if (require.main === module) {
-  const port = parseInt(process.env.PORT || '4173', 10);
-  startServer(port).then(({ url }) => {
-    console.log(`Musicly local server running at ${url}`);
-  });
+  const preferredPort = parseInt(process.env.PORT || '4173', 10);
+  const shouldOpen = process.argv.includes('--open');
+
+  startServer(preferredPort)
+    .catch((err) => {
+      if (err && err.code === 'EADDRINUSE') {
+        return startServer(0);
+      }
+      throw err;
+    })
+    .then(({ url }) => {
+      console.log(`Musicly web app running at ${url}`);
+      if (shouldOpen) {
+        openInBrowser(url);
+      }
+    });
 }
 
 module.exports = { createServer, startServer };
