@@ -3,6 +3,9 @@
 
   const { createI18n } = window.MusiclyI18n;
   const { TypingEngine } = window.MusiclyTypingEngine;
+  const scoring = window.MusiclyScoring;
+  const achievementsEngine = window.MusiclyAchievements;
+  const { ProfileStore } = window.MusiclyProfileStore;
   const lyricsClient = window.MusiclyLyricsClient;
   const { YouTubePlayerAdapter } = window.MusiclyPlayerAdapter;
 
@@ -18,7 +21,29 @@
     { id: 'serif', label: 'Georgia Serif', css: "Georgia, 'Times New Roman', serif", sample: 'Abc 123 · ¡Hola!' },
   ];
 
+  const COMPANION_COLORS = [
+    { id: 'azure', hex: '#38BDF8', dark: '#0284C7', labelEs: 'Azul Celeste', labelEn: 'Sky Blue' },
+    { id: 'emerald', hex: '#10B981', dark: '#059669', labelEs: 'Esmeralda', labelEn: 'Emerald' },
+    { id: 'amber', hex: '#F59E0B', dark: '#D97706', labelEs: 'Dorado', labelEn: 'Amber Gold' },
+    { id: 'rose', hex: '#FB7185', dark: '#E11D48', labelEs: 'Coral', labelEn: 'Coral Rose' },
+    { id: 'violet', hex: '#A78BFA', dark: '#7C3AED', labelEs: 'Lavanda', labelEn: 'Lavender' },
+    { id: 'ice', hex: '#CBD5E1', dark: '#64748B', labelEs: 'Platino', labelEn: 'Platinum' },
+  ];
+
+  const COMPANION_ACCESSORIES = [
+    { id: 'clef', icon: '🎼', labelEs: 'Clave Musical', labelEn: 'Music Note' },
+    { id: 'headphones', icon: '🎧', labelEs: 'Audífonos', labelEn: 'Headphones' },
+    { id: 'crown', icon: '👑', labelEs: 'Corona', labelEn: 'Crown' },
+    { id: 'glasses', icon: '👓', labelEs: 'Lentes Pro', labelEn: 'Glasses' },
+    { id: 'star', icon: '⭐', labelEs: 'Estrella', labelEn: 'Star Pin' },
+  ];
+
   const SUGGESTED_SONGS = [
+    {
+      title: 'Porter Robinson & Madeon - Shelter',
+      artist: 'Electronic · English',
+      url: 'https://www.youtube.com/watch?v=fzQ6gRAEoy0',
+    },
     {
       title: 'The Kid LAROI, Justin Bieber - STAY',
       artist: 'Pop · English',
@@ -103,6 +128,7 @@
   // Application State
   const prefs = loadPrefs();
   const i18n = createI18n(prefs.lang);
+  const profileStore = new ProfileStore();
   const engine = new TypingEngine({
     karaokePauseEnabled: prefs.karaokePause,
     autoSkipEnabled: prefs.autoSkip,
@@ -124,6 +150,12 @@
     skipOpportunity: null,
     isComposing: false,
     activeSourceTab: 'youtube',
+    activePerfTab: 'overview',
+    activeAchCategory: 'first_session',
+    restartTimestamps: [],
+    unlockedDuringCurrentRun: [],
+    companionTipIdx: -1,
+    companionBubbleTimer: null,
     lastRenderedLineIdx: -1,
     toastTimer: null,
   };
@@ -159,6 +191,8 @@
     localMediaFileInput: document.getElementById('localMediaFileInput'),
 
     statLine: document.getElementById('statLine'),
+    statScore: document.getElementById('statScore'),
+    statCombo: document.getElementById('statCombo'),
     statWpm: document.getElementById('statWpm'),
     statAccuracy: document.getElementById('statAccuracy'),
     btnPrevLine: document.getElementById('btnPrevLine'),
@@ -183,6 +217,9 @@
     dockSource: document.getElementById('dockSource'),
     dockSourceDot: document.getElementById('dockSourceDot'),
     dockSkip: document.getElementById('dockSkip'),
+    dockPerformance: document.getElementById('dockPerformance'),
+    dockAchievements: document.getElementById('dockAchievements'),
+    dockAchBadge: document.getElementById('dockAchBadge'),
     dockTypography: document.getElementById('dockTypography'),
     dockLanguage: document.getElementById('dockLanguage'),
     dockLangBadge: document.getElementById('dockLangBadge'),
@@ -230,15 +267,66 @@
     gapThresholdSlider: document.getElementById('gapThresholdSlider'),
     gapThresholdVal: document.getElementById('gapThresholdVal'),
     toggleNextPreview: document.getElementById('toggleNextPreview'),
+    toggleShowCompanion: document.getElementById('toggleShowCompanion'),
 
     completeModal: document.getElementById('completeModal'),
     completeSongName: document.getElementById('completeSongName'),
+    summaryRankBadge: document.getElementById('summaryRankBadge'),
+    summaryRankTitle: document.getElementById('summaryRankTitle'),
+    summaryScore: document.getElementById('summaryScore'),
+    summaryBadgesRow: document.getElementById('summaryBadgesRow'),
     summaryWpm: document.getElementById('summaryWpm'),
     summaryAccuracy: document.getElementById('summaryAccuracy'),
-    summaryLines: document.getElementById('summaryLines'),
+    summaryCombo: document.getElementById('summaryCombo'),
+    summaryPauses: document.getElementById('summaryPauses'),
+    summaryErrors: document.getElementById('summaryErrors'),
+    summaryUnlockedBlock: document.getElementById('summaryUnlockedBlock'),
+    summaryUnlockedList: document.getElementById('summaryUnlockedList'),
     btnCompleteAgain: document.getElementById('btnCompleteAgain'),
     btnCompleteChoose: document.getElementById('btnCompleteChoose'),
+
+    performanceModal: document.getElementById('performanceModal'),
+    perfTabOverviewBtn: document.getElementById('perfTabOverviewBtn'),
+    perfTabHistoryBtn: document.getElementById('perfTabHistoryBtn'),
+    perfTabBackupBtn: document.getElementById('perfTabBackupBtn'),
+    perfPaneOverview: document.getElementById('perfPaneOverview'),
+    perfPaneHistory: document.getElementById('perfPaneHistory'),
+    perfPaneBackup: document.getElementById('perfPaneBackup'),
+    btnExportBackup: document.getElementById('btnExportBackup'),
+    btnImportBackup: document.getElementById('btnImportBackup'),
+    backupFileInput: document.getElementById('backupFileInput'),
+
+    achievementsModal: document.getElementById('achievementsModal'),
+    achHeaderSubtitle: document.getElementById('achHeaderSubtitle'),
+    achProgressFill: document.getElementById('achProgressFill'),
+    achCategoryTabs: document.getElementById('achCategoryTabs'),
+    achCardsContainer: document.getElementById('achCardsContainer'),
+
+    companionModal: document.getElementById('companionModal'),
+    companionNameInput: document.getElementById('companionNameInput'),
+    companionColorGrid: document.getElementById('companionColorGrid'),
+    companionAccessoryGrid: document.getElementById('companionAccessoryGrid'),
+    companionWidget: document.getElementById('companionWidget'),
+    companionBubble: document.getElementById('companionBubble'),
+    companionBubbleName: document.getElementById('companionBubbleName'),
+    companionBubbleText: document.getElementById('companionBubbleText'),
+    btnCustomizeCompanion: document.getElementById('btnCustomizeCompanion'),
+    btnCompanionTip: document.getElementById('btnCompanionTip'),
+    companionAvatarSvg: document.getElementById('companionAvatarSvg'),
+
+    achievementToastStack: document.getElementById('achievementToastStack'),
   };
+
+  const ALL_MODALS = [
+    dom.urlModal,
+    dom.sourceModal,
+    dom.typographyModal,
+    dom.settingsModal,
+    dom.completeModal,
+    dom.performanceModal,
+    dom.achievementsModal,
+    dom.companionModal,
+  ];
 
   function populateVisualizerInfo(badgeText) {
     if (!state.song) return;
@@ -450,6 +538,8 @@
         dom.typingInput.value = '';
         renderTypingArea(true);
         renderStats();
+        profileStore.incrementCounter('skipsUsed');
+        checkAndUnlockAchievements({ event: 'skip_used' });
         showToast(
           tickResult.reason === 'intro' ? i18n.t('skipIntroBtn') : i18n.t('skipGapBtn')
         );
@@ -474,28 +564,19 @@
   }
 
   function isAnyModalOpen() {
-    return [
-      dom.urlModal,
-      dom.sourceModal,
-      dom.typographyModal,
-      dom.settingsModal,
-      dom.completeModal,
-    ].some((m) => !m.classList.contains('hidden'));
+    return ALL_MODALS.some((m) => m && !m.classList.contains('hidden'));
   }
 
   function openModal(modalEl) {
     closeAllModals();
+    dom.toast.classList.add('hidden');
     modalEl.classList.remove('hidden');
   }
 
   function closeAllModals() {
-    [
-      dom.urlModal,
-      dom.sourceModal,
-      dom.typographyModal,
-      dom.settingsModal,
-      dom.completeModal,
-    ].forEach((m) => m.classList.add('hidden'));
+    ALL_MODALS.forEach((m) => {
+      if (m) m.classList.add('hidden');
+    });
   }
 
   // =========================================================================
@@ -564,6 +645,8 @@
     dom.dockRestart.setAttribute('data-tooltip', i18n.t('restartSong'));
     dom.dockSource.setAttribute('data-tooltip', i18n.t('lyricsSource'));
     dom.dockSkip.setAttribute('data-tooltip', i18n.t('skipControl'));
+    dom.dockPerformance.setAttribute('data-tooltip', i18n.t('performanceHistory'));
+    dom.dockAchievements.setAttribute('data-tooltip', i18n.t('achievements'));
     dom.dockTypography.setAttribute('data-tooltip', i18n.t('typography'));
     dom.dockLanguage.setAttribute('data-tooltip', i18n.t('language'));
     dom.dockTheme.setAttribute(
@@ -572,20 +655,32 @@
     );
     dom.dockSettings.setAttribute('data-tooltip', i18n.t('settings'));
 
-    // Mini control titles
+    // Mini control & companion titles
     dom.btnPrevLine.title = i18n.t('prevLine');
     dom.btnPlayPause.title = i18n.t('playPause');
     dom.btnReplayLine.title = i18n.t('replayLine');
     dom.btnNextLine.title = i18n.t('nextLine');
     dom.btnQuickSource.title = i18n.t('lyricsSource');
     dom.btnToggleVideo.title = i18n.t('hideVideo');
+    dom.btnCompanionTip.title = i18n.t('companionTipHint');
+    dom.btnCustomizeCompanion.title = i18n.t('companionCustomizeTitle');
 
     updateHeaderSourcePill();
     renderStatusBanner();
     updateSkipButton();
     renderTypingArea(false);
+    renderCompanionWidget();
     if (state.song) {
       renderSourceModalContent();
+    }
+    if (!dom.performanceModal.classList.contains('hidden')) {
+      renderPerformanceModal();
+    }
+    if (!dom.achievementsModal.classList.contains('hidden')) {
+      renderAchievementsModal();
+    }
+    if (!dom.companionModal.classList.contains('hidden')) {
+      renderCompanionCustomizer();
     }
   }
 
@@ -602,6 +697,7 @@
     dom.gapThresholdSlider.value = String(prefs.gapThreshold);
     dom.gapThresholdVal.textContent = `${prefs.gapThreshold}${i18n.t('secondsUnit')}`;
     dom.toggleNextPreview.checked = prefs.showNextPreview;
+    dom.toggleShowCompanion.checked = profileStore.data.companion.visible !== false;
     dom.dockSkip.classList.toggle('is-active', prefs.autoSkip);
     dom.mainStage.classList.toggle('video-hidden', prefs.videoHidden);
     dom.btnToggleVideo.classList.toggle('is-active', prefs.videoHidden);
@@ -611,8 +707,482 @@
       btn.classList.toggle('is-active', rate === prefs.playbackRate);
     });
 
+    renderCompanionWidget();
     renderNextLinePreview();
     savePrefs(prefs);
+  }
+
+  // =========================================================================
+  // Gamification: Achievements, Performance, Song History & Companion
+  // =========================================================================
+
+  function getCurrentSongMeta() {
+    if (!state.song) return {};
+    const lrcResults = state.song.lrclib?.results || [];
+    const activeLrc =
+      lrcResults.find((r) => r.id === state.selectedLrclibId) ||
+      state.song.lrclib?.bestMatch ||
+      null;
+    return {
+      videoId: state.song.video?.videoId || '',
+      title: state.song.video?.title || '',
+      author: state.song.video?.author || '',
+      thumbnail: state.song.video?.thumbnail || '',
+      lrclibArtist: activeLrc?.artistName || '',
+      lrclibTrack: activeLrc?.trackName || '',
+    };
+  }
+
+  function getAchTitle(ach) {
+    return i18n.getLang() === 'en' ? ach.titleEn : ach.titleEs;
+  }
+
+  function getAchDesc(ach) {
+    return i18n.getLang() === 'en' ? ach.descEn : ach.descEs;
+  }
+
+  function getRankLabel(rankMeta) {
+    if (!rankMeta) return 'E';
+    return i18n.getLang() === 'en' ? rankMeta.labelEn : rankMeta.labelEs;
+  }
+
+  function getRankRule(rankMeta) {
+    if (!rankMeta) return '';
+    return i18n.getLang() === 'en' ? rankMeta.descEn : rankMeta.descEs;
+  }
+
+  function updateAchievementsDockBadge() {
+    const view = achievementsEngine.getMenuView(profileStore.data.achievements);
+    const totalShown = view.visibleUnlocked + view.secretUnlockedCount;
+    dom.dockAchBadge.textContent = String(totalShown);
+  }
+
+  function pushAchievementToast(ach) {
+    while (dom.achievementToastStack.children.length >= 3) {
+      dom.achievementToastStack.firstElementChild.remove();
+    }
+    const card = document.createElement('div');
+    card.className = `ach-toast${ach.secret ? ' is-secret' : ''}`;
+    const kicker = ach.secret
+      ? `🥚 Easter Egg · ${i18n.t('achUnlockedBanner')}`
+      : i18n.t('achUnlockedBanner');
+    card.innerHTML = `
+      <div class="ach-toast-icon">${escapeHtml(ach.icon || '🏆')}</div>
+      <div class="ach-toast-body">
+        <span class="ach-toast-kicker">${escapeHtml(kicker)}</span>
+        <span class="ach-toast-title">${escapeHtml(getAchTitle(ach))}</span>
+        <span class="ach-toast-desc">${escapeHtml(getAchDesc(ach))}</span>
+      </div>
+    `;
+    dom.achievementToastStack.appendChild(card);
+    window.setTimeout(() => {
+      card.remove();
+    }, 5200);
+  }
+
+  function checkAndUnlockAchievements(partialContext = {}) {
+    const stats = engine.getStats();
+    const sessionBase = partialContext.session || {
+      ...stats,
+      playbackRate: prefs.playbackRate,
+      finishedSong: false,
+      completedAllLines: false,
+    };
+    const songMeta = partialContext.songMeta || getCurrentSongMeta();
+    const profileSnapshot = profileStore.getSnapshot();
+
+    const newlyEvaluated = achievementsEngine.evaluateAchievements(
+      {
+        ...partialContext,
+        session: sessionBase,
+        songMeta,
+        profile: profileSnapshot,
+        nowDate: partialContext.nowDate || new Date(),
+      },
+      profileStore.data.achievements
+    );
+
+    if (newlyEvaluated.length === 0) return [];
+
+    const saved = profileStore.unlockAchievements(newlyEvaluated, songMeta.title || '');
+    for (const ach of saved) {
+      if (!state.unlockedDuringCurrentRun.some((x) => x.id === ach.id)) {
+        state.unlockedDuringCurrentRun.push(ach);
+      }
+      pushAchievementToast(ach);
+    }
+    updateAchievementsDockBadge();
+    return saved;
+  }
+
+  function formatShortDate(isoStr) {
+    if (!isoStr) return '';
+    try {
+      const d = new Date(isoStr);
+      return d.toLocaleDateString(i18n.getLang() === 'en' ? 'en-US' : 'es-MX', {
+        month: 'short',
+        day: 'numeric',
+      });
+    } catch {
+      return '';
+    }
+  }
+
+  function setPerfTab(tab) {
+    state.activePerfTab = tab;
+    dom.perfTabOverviewBtn.classList.toggle('is-active', tab === 'overview');
+    dom.perfTabHistoryBtn.classList.toggle('is-active', tab === 'history');
+    dom.perfTabBackupBtn.classList.toggle('is-active', tab === 'backup');
+
+    dom.perfPaneOverview.classList.toggle('hidden', tab !== 'overview');
+    dom.perfPaneHistory.classList.toggle('hidden', tab !== 'history');
+    dom.perfPaneBackup.classList.toggle('hidden', tab !== 'backup');
+  }
+
+  function renderPerformanceModal() {
+    const snap = profileStore.getSnapshot();
+    const t = snap.totals;
+    const avgAcc =
+      t.songsCompleted > 0 ? `${(t.totalAccuracySum / t.songsCompleted).toFixed(1)}%` : '—';
+
+    // 1. Overview Pane: 6 KPIs + Rank Distribution & Threshold Scale
+    const maxRankCount = Math.max(
+      1,
+      ...scoring.RANK_ORDER.map((rId) => snap.ranksCount[rId] || 0)
+    );
+
+    const rankRowsHtml = scoring.RANK_ORDER.map((rId) => {
+      const meta = scoring.RANK_META[rId];
+      const count = snap.ranksCount[rId] || 0;
+      const pct = t.songsCompleted > 0 ? Math.round((count / maxRankCount) * 100) : 0;
+      return `
+        <div class="rank-dist-row rank-${meta.variant}">
+          <span class="rank-emblem-sm rank-${meta.variant}">${escapeHtml(meta.letter)}</span>
+          <div class="rank-dist-info">
+            <span class="rank-dist-title">${escapeHtml(getRankLabel(meta))}</span>
+            <span class="rank-dist-rule">${escapeHtml(getRankRule(meta))}</span>
+          </div>
+          <div class="rank-dist-track">
+            <div class="rank-dist-fill" style="width: ${pct}%;"></div>
+          </div>
+          <span class="rank-dist-count">${count}</span>
+        </div>
+      `;
+    }).join('');
+
+    dom.perfPaneOverview.innerHTML = `
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <span class="stat-label">${escapeHtml(i18n.t('statSongsDone'))}</span>
+          <span class="kpi-value">${t.songsCompleted}</span>
+          <span class="kpi-sub">${snap.uniqueSongsCompleted} ${i18n.getLang() === 'en' ? 'unique' : 'distintas'}</span>
+        </div>
+        <div class="kpi-card">
+          <span class="stat-label">${escapeHtml(i18n.t('statBestScore'))}</span>
+          <span class="kpi-value">${escapeHtml(scoring.formatScore(t.bestScore))}</span>
+          <span class="kpi-sub">Máx 1,000,000</span>
+        </div>
+        <div class="kpi-card">
+          <span class="stat-label">${escapeHtml(i18n.t('statBestWpm'))}</span>
+          <span class="kpi-value">${t.bestWpm}</span>
+          <span class="kpi-sub">WPM</span>
+        </div>
+        <div class="kpi-card">
+          <span class="stat-label">${escapeHtml(i18n.t('statAvgAcc'))}</span>
+          <span class="kpi-value">${escapeHtml(avgAcc)}</span>
+          <span class="kpi-sub">${t.linesCompleted} ${i18n.getLang() === 'en' ? 'lines' : 'líneas'}</span>
+        </div>
+        <div class="kpi-card">
+          <span class="stat-label">${escapeHtml(i18n.t('statStreak'))}</span>
+          <span class="kpi-value">${snap.streak.current} ${escapeHtml(i18n.t('daysUnit'))}</span>
+          <span class="kpi-sub">${escapeHtml(i18n.t('bestTryLabel'))}: ${snap.streak.best} ${escapeHtml(i18n.t('daysUnit'))}</span>
+        </div>
+        <div class="kpi-card">
+          <span class="stat-label">${escapeHtml(i18n.t('statBestCombo'))}</span>
+          <span class="kpi-value">${t.bestCombo}x</span>
+          <span class="kpi-sub">Combo</span>
+        </div>
+      </div>
+
+      <div>
+        <p class="section-label" style="margin-bottom: 8px;">${escapeHtml(i18n.t('ranksDistribution'))}</p>
+        <div class="rank-dist-list">${rankRowsHtml}</div>
+      </div>
+    `;
+
+    // 2. Song History Pane: Evolution from 1st Attempt -> Personal Best + Attempt Bars
+    const history = profileStore.getSongHistorySorted();
+    if (history.length === 0) {
+      dom.perfPaneHistory.innerHTML = `<p class="modal-desc">${escapeHtml(i18n.t('historyEmpty'))}</p>`;
+    } else {
+      dom.perfPaneHistory.innerHTML = `
+        <div class="history-list">
+          ${history
+            .map((song) => {
+              const bestRank = scoring.RANK_META[song.bestRankId] || scoring.RANK_META.E;
+              const first = song.firstAttempt || song.attempts[0];
+              const playCountLabel =
+                song.playCount === 1
+                  ? `1 ${i18n.t('attemptSingle')}`
+                  : `${song.playCount} ${i18n.t('attemptsLabel')}`;
+
+              const wpmGain = (song.bestWpm || 0) - (first?.wpm || 0);
+              const accGain = Number(((song.bestAccuracy || 0) - (first?.accuracy || 0)).toFixed(1));
+              const deltaChips = [];
+              if (song.playCount > 1 && wpmGain > 0) deltaChips.push(`+${wpmGain} WPM`);
+              if (song.playCount > 1 && accGain > 0) deltaChips.push(`+${accGain}%`);
+
+              const recentAttempts = (song.attempts || []).slice(-10);
+              const barsHtml = recentAttempts
+                .map((att, idx) => {
+                  const rMeta = scoring.RANK_META[att.rankId] || scoring.RANK_META.E;
+                  const hPct = Math.max(20, Math.round(((att.score || 0) / 1000000) * 100));
+                  const tip = `#${idx + 1} · ${getRankLabel(rMeta)} · ${scoring.formatScore(att.score)} · ${att.wpm} WPM (${att.accuracy}%)`;
+                  return `<span class="attempt-bar rank-${rMeta.variant}" style="height: ${hPct}%;" title="${escapeHtml(tip)}"></span>`;
+                })
+                .join('');
+
+              return `
+                <div class="history-card">
+                  <div class="history-top">
+                    <div class="history-song-main">
+                      <img class="history-thumb" src="${escapeHtml(song.thumbnail || '')}" alt="" loading="lazy" />
+                      <div class="history-meta">
+                        <span class="history-title">${escapeHtml(song.title)}</span>
+                        <span class="history-sub">${escapeHtml(song.author)} · ${escapeHtml(playCountLabel)} · ${escapeHtml(formatShortDate(song.lastPlayedAt))}</span>
+                      </div>
+                    </div>
+                    <div class="history-best-right">
+                      <div class="history-score-col">
+                        <span class="history-best-score">${escapeHtml(scoring.formatScore(song.bestScore))}</span>
+                        <span class="history-best-sub">${song.bestWpm} WPM · ${song.bestAccuracy}%</span>
+                      </div>
+                      <span class="rank-emblem-sm rank-${bestRank.variant}" title="${escapeHtml(getRankLabel(bestRank))}">${escapeHtml(bestRank.letter)}</span>
+                    </div>
+                  </div>
+                  <div class="history-evolution">
+                    <div class="history-compare">
+                      <span>${escapeHtml(i18n.t('firstTryLabel'))}: <strong>${first?.wpm ?? 0} WPM · ${first?.accuracy ?? 0}%</strong></span>
+                      <span>→</span>
+                      <span>${escapeHtml(i18n.t('bestTryLabel'))}: <strong>${song.bestWpm} WPM · ${song.bestAccuracy}%</strong></span>
+                      ${deltaChips.map((d) => `<span class="delta-pill">${escapeHtml(d)}</span>`).join('')}
+                    </div>
+                    <div class="history-bars-actions">
+                      <div class="attempt-bars" aria-label="Attempts progression">${barsHtml}</div>
+                      ${
+                        song.url
+                          ? `<button type="button" class="btn-secondary btn-anim" data-history-url="${escapeHtml(song.url)}" style="padding: 5px 11px; font-size: 0.76rem;">▶ ${escapeHtml(i18n.t('playSongBtn'))}</button>`
+                          : ''
+                      }
+                    </div>
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      `;
+    }
+
+    // 3. Backup summary indicator inside #perfPaneBackup
+    let summaryBox = document.getElementById('backupSummaryBox');
+    if (!summaryBox) {
+      summaryBox = document.createElement('div');
+      summaryBox.id = 'backupSummaryBox';
+      summaryBox.className = 'backup-summary-card';
+      dom.perfPaneBackup.insertBefore(summaryBox, dom.perfPaneBackup.firstChild);
+    }
+    const unlockedTotal = Object.keys(snap.achievements || {}).length;
+    summaryBox.innerHTML = `
+      <span>🎵 ${escapeHtml(i18n.t('statSongsDone'))}: <strong>${t.songsCompleted}</strong></span>
+      <span>🏆 ${escapeHtml(i18n.t('achievements'))}: <strong>${unlockedTotal}</strong></span>
+      <span>🔥 ${escapeHtml(i18n.t('statStreak'))}: <strong>${snap.streak.current} ${escapeHtml(i18n.t('daysUnit'))}</strong></span>
+    `;
+
+    setPerfTab(state.activePerfTab);
+  }
+
+  function renderAchievementsModal() {
+    const view = achievementsEngine.getMenuView(profileStore.data.achievements);
+    const isEn = i18n.getLang() === 'en';
+
+    const pct =
+      view.visibleTotal > 0 ? Math.round((view.visibleUnlocked / view.visibleTotal) * 100) : 0;
+    dom.achProgressFill.style.width = `${pct}%`;
+
+    // Strictly hide any mention of Easter Eggs until at least 1 secret is unlocked!
+    let subtitle = `${i18n.t('achProgressLabel')}: ${view.visibleUnlocked} / ${view.visibleTotal} (${pct}%)`;
+    if (view.secretUnlockedCount > 0) {
+      subtitle += ` · 🥚 ${i18n.t('achSecretsFound')}: ${view.secretUnlockedCount}`;
+    }
+    dom.achHeaderSubtitle.textContent = subtitle;
+
+    if (!view.categories.some((c) => c.id === state.activeAchCategory)) {
+      state.activeAchCategory = view.categories[0]?.id || 'first_session';
+    }
+
+    dom.achCategoryTabs.innerHTML = view.categories
+      .map((cat) => {
+        const active = cat.id === state.activeAchCategory ? 'is-active' : '';
+        const secretCls = cat.id === 'easter_egg' ? 'is-secret' : '';
+        const title = isEn ? cat.titleEn : cat.titleEs;
+        const countText =
+          cat.id === 'easter_egg'
+            ? `🥚 ${cat.unlockedCount}`
+            : `${cat.unlockedCount}/${cat.totalCount}`;
+        return `
+          <button type="button" class="ach-cat-btn btn-anim ${active} ${secretCls}" data-ach-cat="${escapeHtml(cat.id)}">
+            <span>${escapeHtml(title)}</span>
+            <span class="ach-cat-count">${escapeHtml(countText)}</span>
+          </button>
+        `;
+      })
+      .join('');
+
+    const activeCat =
+      view.categories.find((c) => c.id === state.activeAchCategory) || view.categories[0];
+
+    if (!activeCat) {
+      dom.achCardsContainer.innerHTML = '';
+      return;
+    }
+
+    dom.achCardsContainer.innerHTML = activeCat.items
+      .map((ach) => {
+        const stateCls = ach.unlocked ? 'is-unlocked' : 'is-locked';
+        const rarityCls = `rarity-${ach.rarity || 'common'}`;
+        const dateNote =
+          ach.unlocked && ach.unlockedInfo?.unlockedAt
+            ? `${i18n.t('achUnlockedTag')} · ${formatShortDate(ach.unlockedInfo.unlockedAt)}`
+            : i18n.t('achLockedTag');
+        return `
+          <div class="ach-card ${stateCls} ${rarityCls}">
+            <div class="ach-icon-box">${escapeHtml(ach.icon || '🏆')}</div>
+            <div class="ach-body">
+              <div class="ach-title-row">
+                <span class="ach-title">${escapeHtml(getAchTitle(ach))}</span>
+              </div>
+              <p class="ach-desc">${escapeHtml(getAchDesc(ach))}</p>
+              <span class="ach-meta">${escapeHtml(dateNote)}</span>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  function renderCompanionSvg(colorId, accessoryId) {
+    const col = COMPANION_COLORS.find((c) => c.id === colorId) || COMPANION_COLORS[0];
+    let accSvg = '';
+
+    if (accessoryId === 'headphones') {
+      accSvg = `
+        <path d="M12 31C12 17 52 17 52 31" stroke="#1E293B" stroke-width="4.2" stroke-linecap="round" fill="none"/>
+        <rect x="7" y="27" width="8" height="15" rx="4" fill="${col.dark}" stroke="#0F172A" stroke-width="1.5"/>
+        <rect x="49" y="27" width="8" height="15" rx="4" fill="${col.dark}" stroke="#0F172A" stroke-width="1.5"/>
+      `;
+    } else if (accessoryId === 'crown') {
+      accSvg = `
+        <polygon points="20,14 24,5 32,11 40,5 44,14" fill="#FBBF24" stroke="#B45309" stroke-width="1.6" stroke-linejoin="round"/>
+      `;
+    } else if (accessoryId === 'glasses') {
+      accSvg = `
+        <rect x="17" y="30" width="12" height="8" rx="2.5" fill="rgba(15,23,42,0.22)" stroke="#0F172A" stroke-width="2"/>
+        <rect x="35" y="30" width="12" height="8" rx="2.5" fill="rgba(15,23,42,0.22)" stroke="#0F172A" stroke-width="2"/>
+        <line x1="29" y1="34" x2="35" y2="34" stroke="#0F172A" stroke-width="2"/>
+      `;
+    } else if (accessoryId === 'star') {
+      accSvg = `
+        <polygon points="47,12 49,17 54,17.5 50,21 51.2,26 47,23.2 42.8,26 44,21 40,17.5 45,17" fill="#FDE047" stroke="#CA8A04" stroke-width="1.4"/>
+      `;
+    } else {
+      // Musical eighth-note pin ('clef')
+      accSvg = `
+        <g transform="translate(42, 7)">
+          <circle cx="5" cy="14" r="3.6" fill="#FBBF24"/>
+          <path d="M8 14V3L15 5.5V9L8 6.8" fill="#FBBF24" stroke="#B45309" stroke-width="1" stroke-linejoin="round"/>
+        </g>
+      `;
+    }
+
+    return `
+      <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <!-- Back Hair -->
+        <path d="M13 33C13 17 51 17 51 33L53 50C53 53 48 55 44 53L20 53C16 55 11 53 11 50Z" fill="${col.dark}"/>
+        <!-- White Hoodie / Outfit -->
+        <path d="M18 48C20 44 44 44 46 48L49 58H15L18 48Z" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.6"/>
+        <!-- Face -->
+        <rect x="17" y="21" width="30" height="26" rx="12" fill="#FFE4D6"/>
+        <!-- Front Bangs -->
+        <path d="M15 29C15 15 49 15 49 29C45 23 39 24 35 28C32 22 25 23 22 28C19 25 16 26 15 29Z" fill="${col.hex}"/>
+        <!-- Eyes -->
+        <ellipse cx="24.5" cy="34.5" rx="2.7" ry="3.3" fill="#0F172A"/>
+        <circle cx="25.4" cy="33.3" r="1" fill="#FFFFFF"/>
+        <ellipse cx="39.5" cy="34.5" rx="2.7" ry="3.3" fill="#0F172A"/>
+        <circle cx="40.4" cy="33.3" r="1" fill="#FFFFFF"/>
+        <!-- Blush -->
+        <ellipse cx="20.5" cy="38.5" rx="2.6" ry="1.4" fill="#FDA4AF" opacity="0.75"/>
+        <ellipse cx="43.5" cy="38.5" rx="2.6" ry="1.4" fill="#FDA4AF" opacity="0.75"/>
+        <!-- Smile -->
+        <path d="M29 39.5Q32 42.5 35 39.5" stroke="#9A3412" stroke-width="1.9" stroke-linecap="round" fill="none"/>
+        ${accSvg}
+      </svg>
+    `;
+  }
+
+  function renderCompanionWidget() {
+    const comp = profileStore.data.companion;
+    dom.companionWidget.classList.toggle('hidden', comp.visible === false);
+    dom.companionBubbleName.textContent = comp.name || 'Aria';
+    dom.companionAvatarSvg.innerHTML = renderCompanionSvg(comp.colorId, comp.accessoryId);
+  }
+
+  function showCompanionTip() {
+    const tips = i18n.getTips();
+    if (!tips.length) return;
+    state.companionTipIdx = (state.companionTipIdx + 1) % tips.length;
+    dom.companionBubbleName.textContent = profileStore.data.companion.name || 'Aria';
+    dom.companionBubbleText.textContent = tips[state.companionTipIdx];
+    dom.companionBubble.classList.remove('hidden');
+
+    profileStore.incrementCounter('tipsViewed');
+    checkAndUnlockAchievements({ event: 'companion_tip' });
+
+    window.clearTimeout(state.companionBubbleTimer);
+    state.companionBubbleTimer = window.setTimeout(() => {
+      dom.companionBubble.classList.add('hidden');
+    }, 7500);
+  }
+
+  function renderCompanionCustomizer() {
+    const comp = profileStore.data.companion;
+    const isEn = i18n.getLang() === 'en';
+    dom.companionNameInput.value = comp.name || 'Aria';
+
+    dom.companionColorGrid.innerHTML = COMPANION_COLORS.map((c) => {
+      const active = c.id === comp.colorId ? 'is-active' : '';
+      const label = isEn ? c.labelEn : c.labelEs;
+      return `
+        <button
+          type="button"
+          class="color-swatch btn-anim ${active}"
+          style="background: linear-gradient(135deg, ${c.hex}, ${c.dark});"
+          data-comp-color="${escapeHtml(c.id)}"
+          title="${escapeHtml(label)}"
+          aria-label="${escapeHtml(label)}"
+        ></button>
+      `;
+    }).join('');
+
+    dom.companionAccessoryGrid.innerHTML = COMPANION_ACCESSORIES.map((acc) => {
+      const active = acc.id === comp.accessoryId ? 'is-active' : '';
+      const label = isEn ? acc.labelEn : acc.labelEs;
+      return `
+        <button type="button" class="font-option btn-anim ${active}" data-comp-acc="${escapeHtml(acc.id)}">
+          <span class="font-option-name">${escapeHtml(acc.icon)} ${escapeHtml(label)}</span>
+        </button>
+      `;
+    }).join('');
   }
 
   // =========================================================================
@@ -634,7 +1204,10 @@
 
   function renderStats() {
     const stats = engine.getStats();
+    const liveScore = scoring.calculateScore(stats);
     dom.statLine.textContent = `${stats.lineNumber}/${stats.totalLines}`;
+    dom.statScore.textContent = scoring.formatScore(liveScore);
+    dom.statCombo.textContent = `${stats.combo}x`;
     dom.statWpm.textContent = String(stats.wpm);
     dom.statAccuracy.textContent = `${stats.accuracy}%`;
   }
@@ -786,6 +1359,8 @@
   function activateCues(source, cues) {
     state.activeSource = source;
     engine.loadCues(cues);
+    state.unlockedDuringCurrentRun = [];
+    state.restartTimestamps = [];
     state.lastRenderedLineIdx = -1;
     dom.typingInput.value = '';
     dom.typingInput.classList.remove('is-error', 'is-completed');
@@ -999,6 +1574,7 @@
         return;
       }
       state.selectedLrclibId = Number(id);
+      state.song.lrclib.bestMatch = data.match;
       state.song.lrclib.cues = data.cues;
       state.song.lrclib.available = true;
       activateCues('lrclib', data.cues);
@@ -1072,7 +1648,12 @@
 
   function restartSong() {
     if (!state.song) return;
+    const now = Date.now();
+    state.restartTimestamps = state.restartTimestamps.filter((t) => now - t < 60000);
+    state.restartTimestamps.push(now);
+
     engine.restart();
+    state.unlockedDuringCurrentRun = [];
     state.lastRenderedLineIdx = -1;
     state.skipOpportunity = null;
     dom.typingInput.value = '';
@@ -1083,6 +1664,10 @@
     renderStats();
     renderStatusBanner();
     updateSkipButton();
+    checkAndUnlockAchievements({
+      event: 'quick_restart',
+      quickRestartCount: state.restartTimestamps.length,
+    });
     dom.typingInput.focus();
   }
 
@@ -1098,11 +1683,14 @@
     renderStats();
     renderStatusBanner();
     updateSkipButton();
+    profileStore.incrementCounter('skipsUsed');
+    checkAndUnlockAchievements({ event: 'skip_used' });
     dom.typingInput.focus();
   }
 
   function jumpToLine(index) {
     if (!state.song) return;
+    const wasSameLine = index === engine.currentIndex;
     const nav = engine.goToLine(index);
     if (!nav) return;
     dom.typingInput.value = '';
@@ -1112,12 +1700,16 @@
     renderTypingArea(true);
     renderStats();
     renderStatusBanner();
+    if (wasSameLine) {
+      checkAndUnlockAchievements({ event: 'line_replayed' });
+    }
     dom.typingInput.focus();
   }
 
   function processTypingValue(rawValue) {
     if (!state.song || state.isComposing) return;
 
+    const prevCombo = engine.combo;
     const result = engine.handleInput(rawValue, Date.now());
     if (result.hadError) {
       dom.typingInput.classList.remove('is-error');
@@ -1143,12 +1735,101 @@
     renderStatusBanner();
     updateSkipButton();
 
+    const stats = engine.getStats();
+    const crossedComboMilestone =
+      (prevCombo < 50 && stats.combo >= 50) || (prevCombo < 250 && stats.combo >= 250);
+
+    if (!result.finishedSong && (result.completedLine || crossedComboMilestone)) {
+      checkAndUnlockAchievements({
+        event: result.completedCleanVerse ? 'clean_verse' : 'typing_progress',
+      });
+    }
+
     if (result.finishedSong) {
-      const stats = engine.getStats();
-      dom.completeSongName.textContent = state.song.video.title;
+      const evalRes = scoring.evaluateSession(stats);
+      const songMeta = getCurrentSongMeta();
+      const nowDate = new Date();
+
+      const recordRes = profileStore.recordCompletedSong({
+        videoId: songMeta.videoId,
+        title: songMeta.title,
+        author: songMeta.author,
+        lrclibArtist: songMeta.lrclibArtist,
+        lrclibTrack: songMeta.lrclibTrack,
+        thumbnail: songMeta.thumbnail,
+        score: evalRes.score,
+        rankId: evalRes.rankId,
+        rankTier: evalRes.rank.tier,
+        wpm: stats.wpm,
+        accuracyExact: stats.accuracyExact,
+        maxCombo: stats.maxCombo,
+        errorCount: stats.errorCount,
+        karaokePauseCount: stats.karaokePauseCount,
+        completedCount: stats.completedCount,
+        cleanAccentedChars: stats.cleanAccentedChars,
+        playbackRate: prefs.playbackRate,
+        nowDate,
+      });
+
+      const fullSession = {
+        ...stats,
+        ...evalRes,
+        finishedSong: true,
+        playbackRate: prefs.playbackRate,
+        beatPreviousRecord: recordRes.beatPreviousRecord,
+      };
+
+      checkAndUnlockAchievements({
+        event: 'song_finished',
+        session: fullSession,
+        songMeta,
+        nowDate,
+      });
+
+      dom.completeSongName.textContent = songMeta.title || state.song.video.title;
+      dom.summaryRankBadge.className = `rank-emblem rank-${evalRes.rank.variant}`;
+      dom.summaryRankBadge.textContent = evalRes.rank.letter;
+      dom.summaryRankTitle.textContent = getRankLabel(evalRes.rank);
+      dom.summaryScore.textContent = scoring.formatScore(evalRes.score);
+
+      const badges = [];
+      if (recordRes.beatPreviousRecord) {
+        badges.push(`<span class="result-pill gold">★ ${escapeHtml(i18n.t('newRecordBadge'))}</span>`);
+      }
+      if (evalRes.fullCombo) {
+        badges.push(`<span class="result-pill">${escapeHtml(i18n.t('fullComboBadge'))}</span>`);
+      }
+      if (evalRes.zeroPauses && evalRes.completedAllLines) {
+        badges.push(`<span class="result-pill">${escapeHtml(i18n.t('zeroPausesBadge'))}</span>`);
+      }
+      dom.summaryBadgesRow.innerHTML = badges.join('');
+
       dom.summaryWpm.textContent = String(stats.wpm);
-      dom.summaryAccuracy.textContent = `${stats.accuracy}%`;
-      dom.summaryLines.textContent = `${stats.completedCount}/${stats.totalLines}`;
+      dom.summaryAccuracy.textContent = `${stats.accuracyExact}%`;
+      dom.summaryCombo.textContent = `${stats.maxCombo}x`;
+      dom.summaryPauses.textContent = String(stats.karaokePauseCount);
+      dom.summaryErrors.textContent = String(stats.errorCount);
+
+      if (state.unlockedDuringCurrentRun.length > 0) {
+        dom.summaryUnlockedBlock.classList.remove('hidden');
+        dom.summaryUnlockedList.innerHTML = state.unlockedDuringCurrentRun
+          .map(
+            (ach) => `
+            <div class="ach-mini-item">
+              <span class="ach-mini-icon">${escapeHtml(ach.icon || '🏆')}</span>
+              <div class="ach-mini-text">
+                <span class="ach-mini-title">${escapeHtml(getAchTitle(ach))}</span>
+                <span class="ach-mini-desc">${escapeHtml(getAchDesc(ach))}</span>
+              </div>
+            </div>
+          `
+          )
+          .join('');
+      } else {
+        dom.summaryUnlockedBlock.classList.add('hidden');
+        dom.summaryUnlockedList.innerHTML = '';
+      }
+
       openModal(dom.completeModal);
     }
   }
@@ -1172,6 +1853,22 @@
     renderSourceModalContent();
     setSourceTab(state.activeSource === 'lrclib' ? 'lrclib' : 'youtube');
     openModal(dom.sourceModal);
+  }
+
+  function openPerformanceModal(initialTab) {
+    if (initialTab) state.activePerfTab = initialTab;
+    renderPerformanceModal();
+    openModal(dom.performanceModal);
+  }
+
+  function openAchievementsModal() {
+    renderAchievementsModal();
+    openModal(dom.achievementsModal);
+  }
+
+  function openCompanionModal() {
+    renderCompanionCustomizer();
+    openModal(dom.companionModal);
   }
 
   // Empty state mascot click
@@ -1250,6 +1947,9 @@
         if (engine.cues[i].startTime <= targetSec + 0.5) idx = i;
         else break;
       }
+      if (idx > 0 || engine.completedIndices.size > 0) {
+        engine.markManualSeek();
+      }
       engine.currentIndex = idx;
       engine.typedText = '';
       engine.isKaraokePaused = false;
@@ -1287,11 +1987,11 @@
     } else {
       prefs.autoSkip = !prefs.autoSkip;
       applySettingsUI();
-      showToast(
-        `${i18n.t('autoSkipLabel')}: ${prefs.autoSkip ? 'ON' : 'OFF'}`
-      );
+      showToast(`${i18n.t('autoSkipLabel')}: ${prefs.autoSkip ? 'ON' : 'OFF'}`);
     }
   });
+  dom.dockPerformance.addEventListener('click', () => openPerformanceModal());
+  dom.dockAchievements.addEventListener('click', openAchievementsModal);
   dom.dockTypography.addEventListener('click', () => {
     applyTypography();
     openModal(dom.typographyModal);
@@ -1305,10 +2005,98 @@
   });
   dom.dockTheme.addEventListener('click', () => {
     applyTheme(prefs.theme === 'dark' ? 'light' : 'dark');
+    profileStore.incrementCounter('themeSwitches');
+    checkAndUnlockAchievements({ event: 'theme_switched' });
   });
   dom.dockSettings.addEventListener('click', () => {
     applySettingsUI();
     openModal(dom.settingsModal);
+  });
+
+  // Performance, History & Manual Backup Modal Events
+  dom.perfTabOverviewBtn.addEventListener('click', () => setPerfTab('overview'));
+  dom.perfTabHistoryBtn.addEventListener('click', () => setPerfTab('history'));
+  dom.perfTabBackupBtn.addEventListener('click', () => setPerfTab('backup'));
+
+  dom.perfPaneHistory.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-history-url]');
+    if (btn) {
+      const url = btn.getAttribute('data-history-url');
+      if (url) loadSongByUrl(url);
+    }
+  });
+
+  dom.btnExportBackup.addEventListener('click', () => {
+    const json = profileStore.exportBackupJson();
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const dayStr = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = `musicly-respaldo-${dayStr}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast(i18n.t('backupExportedMsg'));
+  });
+
+  dom.btnImportBackup.addEventListener('click', () => {
+    dom.backupFileInput.click();
+  });
+
+  dom.backupFileInput.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      profileStore.importBackupJson(text);
+      updateAchievementsDockBadge();
+      renderCompanionWidget();
+      renderPerformanceModal();
+      showToast(i18n.t('backupImportedMsg'));
+    } catch {
+      showToast(i18n.t('backupImportError'), 4200);
+    } finally {
+      e.target.value = '';
+    }
+  });
+
+  // Achievements Modal Events
+  dom.achCategoryTabs.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-ach-cat]');
+    if (!btn) return;
+    state.activeAchCategory = btn.getAttribute('data-ach-cat');
+    renderAchievementsModal();
+  });
+
+  // Companion Widget & Customizer Events
+  dom.btnCompanionTip.addEventListener('click', showCompanionTip);
+  dom.companionBubble.addEventListener('click', () => {
+    dom.companionBubble.classList.add('hidden');
+  });
+  dom.btnCustomizeCompanion.addEventListener('click', openCompanionModal);
+
+  dom.companionNameInput.addEventListener('input', (e) => {
+    const trimmed = e.target.value.trim().slice(0, 18);
+    profileStore.updateCompanion({ name: trimmed || 'Aria' });
+    renderCompanionWidget();
+  });
+
+  dom.companionColorGrid.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-comp-color]');
+    if (!btn) return;
+    profileStore.updateCompanion({ colorId: btn.getAttribute('data-comp-color') });
+    renderCompanionCustomizer();
+    renderCompanionWidget();
+  });
+
+  dom.companionAccessoryGrid.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-comp-acc]');
+    if (!btn) return;
+    profileStore.updateCompanion({ accessoryId: btn.getAttribute('data-comp-acc') });
+    renderCompanionCustomizer();
+    renderCompanionWidget();
   });
 
   // URL Modal Events
@@ -1438,6 +2226,11 @@
     applySettingsUI();
   });
 
+  dom.toggleShowCompanion.addEventListener('change', (e) => {
+    profileStore.updateCompanion({ visible: e.target.checked });
+    renderCompanionWidget();
+  });
+
   // Completion Modal Events
   dom.btnCompleteAgain.addEventListener('click', () => {
     closeAllModals();
@@ -1449,13 +2242,12 @@
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {
     btn.addEventListener('click', closeAllModals);
   });
-  [dom.urlModal, dom.sourceModal, dom.typographyModal, dom.settingsModal, dom.completeModal].forEach(
-    (backdrop) => {
-      backdrop.addEventListener('click', (e) => {
-        if (e.target === backdrop) closeAllModals();
-      });
-    }
-  );
+  ALL_MODALS.forEach((backdrop) => {
+    if (!backdrop) return;
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) closeAllModals();
+    });
+  });
 
   // Global Keyboard Shortcuts
   document.addEventListener('keydown', (e) => {
@@ -1511,5 +2303,7 @@
   applyTypography();
   applySettingsUI();
   applyLanguage();
+  updateAchievementsDockBadge();
+  renderCompanionWidget();
   renderStats();
 })();

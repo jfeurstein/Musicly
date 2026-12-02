@@ -1,12 +1,14 @@
 (function (global) {
   'use strict';
 
+  const ACCENTED_CHAR_RE = /[áéíóúñüÁÉÍÓÚÑÜ]/;
+
   /**
    * Core karaoke typing state machine for Musicly.
    *
    * Responsibilities:
    * - Strict character-by-character comparison (preserving case, apostrophes, accents, punctuation)
-   * - Live WPM and accuracy tracking
+   * - Live WPM, exact accuracy, combo, and osu!mania-style score counters
    * - Karaoke timing window: auto-pauses when currentTime reaches end of current phrase,
    *   and auto-resumes as soon as the user finishes typing the phrase
    * - Intro and long instrumental gap detection + manual or automatic skip computation
@@ -22,18 +24,46 @@
       this.resetState();
     }
 
+    resetLineTrackers() {
+      this.currentLineHadPause = false;
+      this.currentLineErrors = 0;
+      this.firstTryCleanPositions = new Set();
+      this.mistakenPositions = new Set();
+    }
+
     resetState() {
       this.currentIndex = 0;
       this.typedText = '';
       this.completedIndices = new Set();
       this.isKaraokePaused = false;
       this.isFinished = false;
+
       this.totalKeystrokes = 0;
       this.correctKeystrokes = 0;
+      this.errorCount = 0;
       this.completedChars = 0;
       this.activeTypingMs = 0;
       this.lastKeystrokeAt = null;
+
+      this.combo = 0;
+      this.maxCombo = 0;
+      this.comboUnitsSum = 0;
+
+      this.karaokePauseCount = 0;
+      this.cleanLinesCount = 0;
+      this.noPauseLinesCount = 0;
+      this.consecutiveNoPauseLines = 0;
+      this.maxConsecutiveNoPauseLines = 0;
+      this.cleanAccentedChars = 0;
+
+      this.usedManualNavigation = false;
+      this.replayedAnyLine = false;
+      this.lastReplayedIndex = -1;
+      this.consecutiveSameLineReplays = 0;
+      this.maxSameLineReplays = 0;
+
       this.autoSkippedTargets = new Set();
+      this.resetLineTrackers();
     }
 
     loadCues(cues) {
@@ -69,6 +99,14 @@
       return this.completedIndices.has(this.currentIndex);
     }
 
+    getTotalTargetChars() {
+      let sum = 0;
+      for (const cue of this.cues) {
+        sum += (cue?.text || '').length;
+      }
+      return sum;
+    }
+
     /**
      * Evaluates character-by-character typing input against the current lyric phrase.
      * Respects uppercase/lowercase, apostrophes, accents, commas, periods, and punctuation.
@@ -79,17 +117,18 @@
         return {
           accepted: false,
           completedLine: false,
+          completedCleanVerse: false,
           shouldResume: false,
           hadError: false,
           finishedSong: this.isFinished,
         };
       }
 
-      // If this line was already completed, ignore further edits on it
       if (this.isCurrentLineCompleted()) {
         return {
           accepted: false,
           completedLine: true,
+          completedCleanVerse: false,
           shouldResume: false,
           hadError: false,
           finishedSong: false,
@@ -97,27 +136,39 @@
       }
 
       const target = cue.text;
-      // Allow at most target.length characters so stray trailing keys don't overflow
       const bounded = String(newValue).slice(0, target.length);
       const prev = this.typedText;
 
       let hadError = false;
 
       if (bounded.length > prev.length) {
-        // Track typing time (capped at 3s per keystroke pause so idle time doesn't crush WPM)
         if (this.lastKeystrokeAt !== null) {
           const delta = Math.max(0, Math.min(3000, nowMs - this.lastKeystrokeAt));
           this.activeTypingMs += delta;
         }
         this.lastKeystrokeAt = nowMs;
 
-        // Score newly added characters
         for (let i = prev.length; i < bounded.length; i++) {
           this.totalKeystrokes++;
           if (bounded[i] === target[i]) {
             this.correctKeystrokes++;
+            if (!this.firstTryCleanPositions.has(i)) {
+              this.firstTryCleanPositions.add(i);
+              this.combo++;
+              if (this.combo > this.maxCombo) {
+                this.maxCombo = this.combo;
+              }
+              this.comboUnitsSum += this.combo;
+              if (!this.mistakenPositions.has(i) && ACCENTED_CHAR_RE.test(target[i])) {
+                this.cleanAccentedChars++;
+              }
+            }
           } else {
             hadError = true;
+            this.errorCount++;
+            this.currentLineErrors++;
+            this.combo = 0;
+            this.mistakenPositions.add(i);
           }
         }
       }
@@ -129,6 +180,21 @@
         this.completedIndices.add(this.currentIndex);
         this.completedChars += target.length;
 
+        const completedCleanVerse = this.currentLineErrors === 0 && target.length >= 12;
+        if (this.currentLineErrors === 0) {
+          this.cleanLinesCount++;
+        }
+
+        if (!this.currentLineHadPause) {
+          this.noPauseLinesCount++;
+          this.consecutiveNoPauseLines++;
+          if (this.consecutiveNoPauseLines > this.maxConsecutiveNoPauseLines) {
+            this.maxConsecutiveNoPauseLines = this.consecutiveNoPauseLines;
+          }
+        } else {
+          this.consecutiveNoPauseLines = 0;
+        }
+
         const wasKaraokePaused = this.isKaraokePaused;
         this.isKaraokePaused = false;
 
@@ -138,6 +204,7 @@
           return {
             accepted: true,
             completedLine: true,
+            completedCleanVerse,
             shouldResume: wasKaraokePaused,
             advanceNow: false,
             hadError: false,
@@ -145,15 +212,15 @@
           };
         }
 
-        // If the video was paused waiting at the end of this phrase,
-        // immediately advance to the next line and resume playback!
         if (wasKaraokePaused) {
           this.currentIndex += 1;
           this.typedText = '';
           this.lastKeystrokeAt = null;
+          this.resetLineTrackers();
           return {
             accepted: true,
             completedLine: true,
+            completedCleanVerse,
             shouldResume: true,
             advanceNow: true,
             hadError: false,
@@ -164,6 +231,7 @@
         return {
           accepted: true,
           completedLine: true,
+          completedCleanVerse,
           shouldResume: false,
           advanceNow: false,
           hadError: false,
@@ -174,6 +242,7 @@
       return {
         accepted: true,
         completedLine: false,
+        completedCleanVerse: false,
         shouldResume: false,
         advanceNow: false,
         hadError,
@@ -181,9 +250,6 @@
       };
     }
 
-    /**
-     * Evaluates character states for rendering the karaoke prompt.
-     */
     getRenderedChars() {
       const cue = this.getCurrentCue();
       if (!cue) return [];
@@ -207,16 +273,12 @@
       return chars;
     }
 
-    /**
-     * Computes whether an intro or long inter-line silence can currently be skipped.
-     */
     getSkipOpportunity(currentTime) {
       if (!this.cues.length || this.isFinished) return null;
 
       const cue = this.getCurrentCue();
       const next = this.getNextCue();
 
-      // Case 1: Intro before the first line begins
       if (
         this.currentIndex === 0 &&
         !this.isCurrentLineCompleted() &&
@@ -227,14 +289,13 @@
         const targetTime = Math.max(0, Number((cue.startTime - this.skipLeadInSec).toFixed(2)));
         return {
           type: 'intro',
-          key: `intro:0`,
+          key: 'intro:0',
           remainingSec: Math.max(1, Math.ceil(cue.startTime - currentTime)),
           targetTime,
           targetIndex: 0,
         };
       }
 
-      // Case 2: Long instrumental break before the current unstarted line (after advancing)
       if (
         this.currentIndex > 0 &&
         !this.isCurrentLineCompleted() &&
@@ -254,7 +315,6 @@
         };
       }
 
-      // Case 3: Current line already completed and there is a long wait before the next line
       if (
         this.isCurrentLineCompleted() &&
         next &&
@@ -276,9 +336,6 @@
       return null;
     }
 
-    /**
-     * Executes a manual or automatic skip over an intro or long instrumental gap.
-     */
     executeSkip(currentTime) {
       const opp = this.getSkipOpportunity(currentTime);
       if (!opp) return null;
@@ -289,6 +346,7 @@
         this.typedText = '';
         this.isKaraokePaused = false;
         this.lastKeystrokeAt = null;
+        this.resetLineTrackers();
       }
 
       return {
@@ -298,10 +356,6 @@
       };
     }
 
-    /**
-     * Called on every playback time tick (~50ms).
-     * Drives karaoke pause-at-phrase-end, automatic line advancement, and intro/gap skip detection.
-     */
     onTimeUpdate(currentTime, isPlaying) {
       if (!this.cues.length || this.isFinished) {
         return { action: 'none', skipOpportunity: null };
@@ -312,7 +366,6 @@
       const completed = this.isCurrentLineCompleted();
       const skipOpportunity = this.getSkipOpportunity(currentTime);
 
-      // 1. Auto-skip intro or long gap if user enabled auto-skip
       if (
         isPlaying &&
         this.autoSkipEnabled &&
@@ -331,12 +384,12 @@
         }
       }
 
-      // 2. If user finished the current line early, advance cleanly when the next phrase approaches
       if (completed && next && currentTime >= next.startTime - 0.15) {
         this.currentIndex += 1;
         this.typedText = '';
         this.isKaraokePaused = false;
         this.lastKeystrokeAt = null;
+        this.resetLineTrackers();
         return {
           action: 'advance-line',
           nextIndex: this.currentIndex,
@@ -344,7 +397,6 @@
         };
       }
 
-      // 3. Karaoke pause: song reached the end of the current phrase before user finished typing it
       if (
         isPlaying &&
         this.karaokePauseEnabled &&
@@ -353,6 +405,9 @@
         currentTime >= cue.endTime
       ) {
         this.isKaraokePaused = true;
+        this.karaokePauseCount += 1;
+        this.currentLineHadPause = true;
+        this.consecutiveNoPauseLines = 0;
         return {
           action: 'karaoke-pause',
           cue,
@@ -360,11 +415,12 @@
         };
       }
 
-      // 4. If karaoke pause is disabled, advance automatically when next line begins
       if (!this.karaokePauseEnabled && !completed && next && currentTime >= next.startTime) {
         this.currentIndex += 1;
         this.typedText = '';
         this.lastKeystrokeAt = null;
+        this.consecutiveNoPauseLines = 0;
+        this.resetLineTrackers();
         return {
           action: 'advance-line',
           nextIndex: this.currentIndex,
@@ -378,18 +434,33 @@
       };
     }
 
-    /**
-     * Jumps directly to a specific lyric line index (for prev/next/replay/lyrics drawer).
-     */
     goToLine(index) {
       if (!this.cues.length) return null;
       const clamped = Math.max(0, Math.min(this.cues.length - 1, index));
+
+      if (clamped === this.currentIndex) {
+        this.replayedAnyLine = true;
+        if (this.lastReplayedIndex === clamped) {
+          this.consecutiveSameLineReplays += 1;
+        } else {
+          this.lastReplayedIndex = clamped;
+          this.consecutiveSameLineReplays = 1;
+        }
+        if (this.consecutiveSameLineReplays > this.maxSameLineReplays) {
+          this.maxSameLineReplays = this.consecutiveSameLineReplays;
+        }
+      } else {
+        this.usedManualNavigation = true;
+        this.consecutiveSameLineReplays = 0;
+      }
+
       this.currentIndex = clamped;
       this.typedText = '';
       this.isKaraokePaused = false;
       this.isFinished = false;
       this.lastKeystrokeAt = null;
       this.completedIndices.delete(clamped);
+      this.resetLineTrackers();
 
       const cue = this.cues[clamped];
       return {
@@ -399,11 +470,15 @@
       };
     }
 
+    markManualSeek() {
+      this.usedManualNavigation = true;
+      this.resetLineTrackers();
+    }
+
     getStats() {
       const totalLines = this.cues.length;
       const lineNumber = totalLines > 0 ? Math.min(this.currentIndex + 1, totalLines) : 0;
 
-      // Count correctly typed characters in current line + all completed lines
       const cue = this.getCurrentCue();
       let currentLineCorrect = 0;
       if (cue && !this.isCurrentLineCompleted()) {
@@ -416,17 +491,45 @@
       const minutes = this.activeTypingMs / 60000;
       const wpm = minutes >= 0.03 ? Math.round(totalCorrectChars / 5 / minutes) : 0;
 
-      const accuracy =
+      const rawAccuracy =
         this.totalKeystrokes > 0
-          ? Math.round((this.correctKeystrokes / this.totalKeystrokes) * 100)
+          ? (this.correctKeystrokes / this.totalKeystrokes) * 100
           : 100;
+
+      // Ensure 100% strictly requires 0 errors
+      const accuracyExact =
+        this.errorCount > 0 && rawAccuracy > 99.9
+          ? 99.9
+          : Number(Math.min(100, Math.max(0, rawAccuracy)).toFixed(1));
+
+      const accuracy =
+        this.errorCount > 0
+          ? Math.min(99, Math.max(0, Math.round(rawAccuracy)))
+          : Math.min(100, Math.max(0, Math.round(rawAccuracy)));
 
       return {
         lineNumber,
         totalLines,
         wpm: Math.min(260, Math.max(0, wpm)),
-        accuracy: Math.min(100, Math.max(0, accuracy)),
+        accuracy,
+        accuracyExact,
+        combo: this.combo,
+        maxCombo: this.maxCombo,
+        comboUnitsSum: this.comboUnitsSum,
+        totalTargetChars: this.getTotalTargetChars(),
+        totalKeystrokes: this.totalKeystrokes,
+        correctKeystrokes: this.correctKeystrokes,
+        errorCount: this.errorCount,
+        karaokePauseCount: this.karaokePauseCount,
+        noPauseLinesCount: this.noPauseLinesCount,
+        maxConsecutiveNoPauseLines: this.maxConsecutiveNoPauseLines,
+        cleanLinesCount: this.cleanLinesCount,
+        cleanAccentedChars: this.cleanAccentedChars,
         completedCount: this.completedIndices.size,
+        usedManualNavigation: this.usedManualNavigation,
+        replayedAnyLine: this.replayedAnyLine,
+        maxSameLineReplays: this.maxSameLineReplays,
+        karaokePauseEnabled: this.karaokePauseEnabled,
         isKaraokePaused: this.isKaraokePaused,
         isFinished: this.isFinished,
       };

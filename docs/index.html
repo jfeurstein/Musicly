@@ -192,6 +192,14 @@
                 <span class="stat-value" id="statLine">0/0</span>
               </div>
               <div class="stat-item">
+                <span class="stat-label" data-i18n="scoreLabel">PUNTAJE</span>
+                <span class="stat-value" id="statScore">0,000,000</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-label" data-i18n="comboLabel">COMBO</span>
+                <span class="stat-value" id="statCombo">0x</span>
+              </div>
+              <div class="stat-item">
                 <span class="stat-label" data-i18n="wpmLabel">WPM</span>
                 <span class="stat-value" id="statWpm">0</span>
               </div>
@@ -319,7 +327,31 @@
 
           <span class="dock-divider" aria-hidden="true"></span>
 
-          <!-- 5. Font & Size -->
+          <!-- 5. Performance & Song History -->
+          <button type="button" class="dock-btn" id="dockPerformance" data-tooltip="Rendimiento e historial" aria-label="Performance and song history">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="20" x2="18" y2="10"></line>
+              <line x1="12" y1="20" x2="12" y2="4"></line>
+              <line x1="6" y1="20" x2="6" y2="14"></line>
+            </svg>
+          </button>
+
+          <!-- 6. Achievements -->
+          <button type="button" class="dock-btn" id="dockAchievements" data-tooltip="Logros" aria-label="Achievements">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"></path>
+              <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"></path>
+              <path d="M4 22h16"></path>
+              <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"></path>
+              <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"></path>
+              <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"></path>
+            </svg>
+            <span class="dock-badge" id="dockAchBadge">0</span>
+          </button>
+
+          <span class="dock-divider" aria-hidden="true"></span>
+
+          <!-- 7. Font & Size -->
           <button type="button" class="dock-btn" id="dockTypography" data-tooltip="Fuente y tamaño" aria-label="Font and size">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <polyline points="4 7 4 4 20 4 20 7"></polyline>
@@ -543,6 +575,16 @@
           </label>
         </div>
 
+        <div class="setting-row">
+          <div class="setting-text">
+            <span class="setting-title" data-i18n="showCompanionLabel">Mostrar compañero musical en pantalla</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="toggleShowCompanion" checked />
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+
         <div>
           <p class="section-label" data-i18n="shortcutsTitle" style="margin-bottom: 8px;">Atajos de teclado</p>
           <div class="shortcuts-grid">
@@ -555,13 +597,25 @@
       </div>
     </div>
 
-    <!-- Modal 5: Song Completion Summary -->
+    <!-- Modal 5: Song Completion Summary (osu!mania-inspired Rank & Score Screen) -->
     <div class="modal-backdrop hidden" id="completeModal" role="dialog" aria-modal="true" aria-labelledby="completeTitle">
-      <div class="modal-panel" style="text-align: center;">
-        <h2 class="modal-title" id="completeTitle" data-i18n="songCompleteTitle">¡Canción completada!</h2>
+      <div class="modal-panel modal-panel-wide" style="text-align: center;">
+        <div class="modal-header" style="justify-content: center; position: relative;">
+          <h2 class="modal-title" id="completeTitle" data-i18n="songCompleteTitle">¡Canción completada!</h2>
+          <button type="button" class="close-btn btn-anim" data-close-modal="completeModal" aria-label="Close" style="position: absolute; right: 0;">✕</button>
+        </div>
         <p class="modal-desc" id="completeSongName" data-i18n="songCompleteSubtitle">Gran práctica de mecanografía.</p>
 
-        <div class="summary-stats">
+        <div class="results-hero">
+          <div class="rank-emblem rank-platinum" id="summaryRankBadge">SS</div>
+          <div class="results-score-box">
+            <span class="results-rank-name" id="summaryRankTitle">SS de Platino</span>
+            <span class="results-score-num" id="summaryScore">1,000,000</span>
+            <div class="results-pills-row" id="summaryBadgesRow"></div>
+          </div>
+        </div>
+
+        <div class="summary-stats summary-stats-5">
           <div class="summary-stat-card">
             <span class="stat-label" data-i18n="wpmLabel">WPM</span>
             <span class="summary-stat-num" id="summaryWpm">0</span>
@@ -571,12 +625,25 @@
             <span class="summary-stat-num" id="summaryAccuracy">100%</span>
           </div>
           <div class="summary-stat-card">
-            <span class="stat-label" data-i18n="linesCompleted">Líneas completadas</span>
-            <span class="summary-stat-num" id="summaryLines">0</span>
+            <span class="stat-label" data-i18n="maxComboLabel">COMBO MÁX.</span>
+            <span class="summary-stat-num" id="summaryCombo">0x</span>
+          </div>
+          <div class="summary-stat-card">
+            <span class="stat-label" data-i18n="pausesLabel">PAUSAS</span>
+            <span class="summary-stat-num" id="summaryPauses">0</span>
+          </div>
+          <div class="summary-stat-card">
+            <span class="stat-label" data-i18n="errorsLabel">ERRORES</span>
+            <span class="summary-stat-num" id="summaryErrors">0</span>
           </div>
         </div>
 
-        <div style="display: flex; gap: 10px; justify-content: center;">
+        <div id="summaryUnlockedBlock" class="hidden" style="text-align: left;">
+          <p class="section-label" data-i18n="unlockedThisRun" style="margin-bottom: 8px;">Logros obtenidos en esta canción</p>
+          <div class="ach-mini-list" id="summaryUnlockedList"></div>
+        </div>
+
+        <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
           <button type="button" class="btn-secondary btn-anim" id="btnCompleteAgain" data-i18n="practiceAgain">
             Practicar de nuevo
           </button>
@@ -587,8 +654,120 @@
       </div>
     </div>
 
+    <!-- Modal 6: Performance Board, Song History & Manual Backup -->
+    <div class="modal-backdrop hidden" id="performanceModal" role="dialog" aria-modal="true" aria-labelledby="perfModalTitle">
+      <div class="modal-panel modal-panel-wide">
+        <div class="modal-header">
+          <h2 class="modal-title" id="perfModalTitle" data-i18n="perfModalTitle">Rendimiento e Historial</h2>
+          <button type="button" class="close-btn btn-anim" data-close-modal="performanceModal" aria-label="Close">✕</button>
+        </div>
+
+        <div class="tabs-row tabs-row-3">
+          <button type="button" class="tab-btn btn-anim is-active" id="perfTabOverviewBtn" data-i18n="perfTabOverview">
+            Tabla de rendimiento
+          </button>
+          <button type="button" class="tab-btn btn-anim" id="perfTabHistoryBtn" data-i18n="perfTabHistory">
+            Historial de canciones
+          </button>
+          <button type="button" class="tab-btn btn-anim" id="perfTabBackupBtn" data-i18n="perfTabBackup">
+            Respaldo manual
+          </button>
+        </div>
+
+        <div id="perfPaneOverview" class="perf-pane"></div>
+        <div id="perfPaneHistory" class="perf-pane hidden"></div>
+        <div id="perfPaneBackup" class="perf-pane hidden">
+          <p class="modal-desc" data-i18n="backupDesc">
+            Tu progreso se guarda automáticamente en este navegador. Puedes descargar una copia manual en archivo .json para llevar tus logros, récords e historial a otra computadora o navegador.
+          </p>
+          <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px;">
+            <button type="button" class="btn-primary btn-anim" id="btnExportBackup" data-i18n="exportBackupBtn">
+              Exportar progreso (.json)
+            </button>
+            <button type="button" class="btn-secondary btn-anim" id="btnImportBackup" data-i18n="importBackupBtn">
+              Importar respaldo (.json)
+            </button>
+            <input type="file" id="backupFileInput" accept=".json,application/json" class="hidden" />
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal 7: Achievements (4 Visible Categories + Secret Easter Eggs) -->
+    <div class="modal-backdrop hidden" id="achievementsModal" role="dialog" aria-modal="true" aria-labelledby="achModalTitle">
+      <div class="modal-panel modal-panel-wide">
+        <div class="modal-header">
+          <div>
+            <h2 class="modal-title" id="achModalTitle" data-i18n="achModalTitle">Logros</h2>
+            <p class="modal-desc" id="achHeaderSubtitle"></p>
+          </div>
+          <button type="button" class="close-btn btn-anim" data-close-modal="achievementsModal" aria-label="Close">✕</button>
+        </div>
+
+        <div class="ach-progress-bar">
+          <div class="ach-progress-fill" id="achProgressFill"></div>
+        </div>
+
+        <div class="ach-cats-bar" id="achCategoryTabs"></div>
+        <div class="ach-list" id="achCardsContainer"></div>
+      </div>
+    </div>
+
+    <!-- Modal 8: Companion Customizer -->
+    <div class="modal-backdrop hidden" id="companionModal" role="dialog" aria-modal="true" aria-labelledby="companionModalTitle">
+      <div class="modal-panel">
+        <div class="modal-header">
+          <h2 class="modal-title" id="companionModalTitle" data-i18n="companionCustomizeTitle">Personalizar compañero</h2>
+          <button type="button" class="close-btn btn-anim" data-close-modal="companionModal" aria-label="Close">✕</button>
+        </div>
+
+        <div>
+          <p class="section-label" data-i18n="companionNameLabel" style="margin-bottom: 6px;">Nombre</p>
+          <input type="text" class="text-input" id="companionNameInput" maxlength="18" style="width: 100%;" />
+        </div>
+
+        <div>
+          <p class="section-label" data-i18n="companionColorLabel" style="margin-bottom: 8px;">Color de estilo</p>
+          <div class="companion-swatches" id="companionColorGrid"></div>
+        </div>
+
+        <div>
+          <p class="section-label" data-i18n="companionAccLabel" style="margin-bottom: 8px;">Accesorio</p>
+          <div class="font-grid" id="companionAccessoryGrid"></div>
+        </div>
+
+        <div style="display: flex; justify-content: flex-end;">
+          <button type="button" class="btn-primary btn-anim" data-close-modal="companionModal" data-i18n="companionSaveBtn">
+            Listo
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Floating Customizable Companion Character (Bottom-Right) -->
+    <aside class="companion-widget" id="companionWidget" aria-label="Musical companion">
+      <div class="companion-bubble hidden" id="companionBubble" role="status">
+        <span class="companion-bubble-name" id="companionBubbleName">Aria</span>
+        <p class="companion-bubble-text" id="companionBubbleText"></p>
+      </div>
+      <div class="companion-controls">
+        <button type="button" class="companion-edit-btn btn-anim" id="btnCustomizeCompanion" title="Personalizar compañero" aria-label="Customize companion">
+          ✦
+        </button>
+        <button type="button" class="companion-avatar-btn btn-anim" id="btnCompanionTip" aria-label="Ask companion for a tip">
+          <div class="companion-avatar" id="companionAvatarSvg"></div>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Achievement Unlock Celebration Stack (Top-Right) -->
+    <div class="ach-toast-stack" id="achievementToastStack" aria-live="polite"></div>
+
     <script src="js/i18n.js"></script>
     <script src="js/typingEngine.js"></script>
+    <script src="js/scoring.js"></script>
+    <script src="js/achievements.js"></script>
+    <script src="js/profileStore.js"></script>
     <script src="js/lyricsClient.js"></script>
     <script src="js/playerAdapter.js"></script>
     <script src="js/app.js"></script>
