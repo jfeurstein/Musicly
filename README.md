@@ -1,6 +1,6 @@
 # Musicly
 
-Aplicación web para practicar mecanografía al ritmo de canciones de YouTube usando subtítulos sincronizados y respaldo automático con **LRCLIB**.
+Aplicación web para practicar mecanografía al ritmo de canciones de YouTube usando subtítulos sincronizados y respaldo automático.
 
 - **Página web en línea (GitHub Pages)**: https://jfeurstein.github.io/Musicly/
 - **Modo local sin dependencias** (incluye extracción directa de subtítulos de YouTube + LRCLIB): solo requiere Node.js, **sin Electron ni `npm install`**.
@@ -22,7 +22,7 @@ Aplicación web para practicar mecanografía al ritmo de canciones de YouTube us
 
 ### Opción 1: Abrir directamente en la web (sin instalar nada)
 
-Abre **https://jfeurstein.github.io/Musicly/** en cualquier navegador.
+Abre **https://jfeurstein.github.io/Musicly/** en cualquier computador.
 
 ### Opción 2: Ejecutar localmente en Linux (0 dependencias, incluye subtítulos directos de YouTube)
 
