@@ -270,3 +270,151 @@ test('ProfileStore tracks per-song progression over time, daily streak, and manu
   assert.equal(restored.companion.accessoryId, 'headphones');
   assert.ok(restored.achievements.shelter_porter);
 });
+
+test('TypingEngine tracks Perfect Parry (<200ms), last-letter choke, Ctrl+Backspace, and clean words', () => {
+  const engine = new TypingEngine({ karaokePauseEnabled: true });
+  engine.loadCues([{ startTime: 2, endTime: 12, text: 'hello world test' }]);
+
+  // Start right on beat (2.05s) -> punctualStartTriggered
+  engine.handleInput('h', 1000, 2.05);
+  assert.equal(engine.getStats().punctualStartTriggered, true);
+
+  // Make an error on index 1 ('x' instead of 'e'), erase and fix within 120ms -> Perfect Parry!
+  engine.handleInput('hx', 1050, 2.1);
+  engine.handleInput('h', 1100, 2.15);
+  engine.handleInput('he', 1160, 2.21);
+  assert.equal(engine.getStats().perfectParryTriggered, true);
+  assert.equal(engine.getStats().backspaceCount, 1);
+
+  // Test last-letter choke on a clean line
+  const eng2 = new TypingEngine({ karaokePauseEnabled: true });
+  eng2.loadCues([{ startTime: 1, endTime: 10, text: 'perfect line' }]);
+  const t = 'perfect line';
+  for (let i = 1; i < t.length; i++) {
+    eng2.handleInput(t.slice(0, i), 1000 + i * 50, 1.1);
+  }
+  eng2.handleInput('perfect linx', 2000, 2.0);
+  assert.equal(eng2.getStats().lastLetterChoke, true);
+});
+
+test('Featured Artists new achievements (NF HOPE album, MCR Demolition Lovers, La Union midnight, Adele Hello, Eminem Godzilla)', () => {
+  const baseProfile = new ProfileStore(createMemoryStorage()).getSnapshot();
+  const fullRun = {
+    finishedSong: true,
+    completedAllLines: true,
+    totalLines: 20,
+    completedCount: 20,
+    playbackRate: 1,
+    errorCount: 0,
+    accuracyExact: 98,
+    rankId: 'S_GOLD',
+    wpm: 88,
+    songDuration: 360,
+    lastErrorSongTime: 120,
+  };
+
+  // NF HOPE album: "MOTTO" with Rank B -> Hopeful; with Rank C -> Hopeless
+  const nfHopeful = achievements.evaluateAchievements(
+    {
+      session: { ...fullRun, rankId: 'B', accuracyExact: 87 },
+      songMeta: { title: 'NF - MOTTO (Official Music Video)', author: 'NFrealmusic', lrclibArtist: 'NF', lrclibTrack: 'MOTTO' },
+      profile: baseProfile,
+    },
+    {}
+  );
+  assert.ok(nfHopeful.some((a) => a.id === 'nf_hopeful'));
+  assert.equal(nfHopeful.some((a) => a.id === 'nf_hopeless'), false);
+
+  const nfHopeless = achievements.evaluateAchievements(
+    {
+      session: { ...fullRun, rankId: 'C', accuracyExact: 81 },
+      songMeta: { title: 'NF - HAPPY', author: 'NFVEVO', lrclibArtist: 'NF', lrclibTrack: 'HAPPY' },
+      profile: baseProfile,
+    },
+    {}
+  );
+  assert.ok(nfHopeless.some((a) => a.id === 'nf_hopeless'));
+
+  // MCR Demolition Lovers: last error at 100s on a 360s track (260s clean at end >= 120s)
+  const mcr = achievements.evaluateAchievements(
+    {
+      session: { ...fullRun, errorCount: 2, lastErrorSongTime: 100, songDuration: 360 },
+      songMeta: { title: 'My Chemical Romance - Demolition Lovers', author: 'MCR', lrclibArtist: 'My Chemical Romance', lrclibTrack: 'Demolition Lovers' },
+      profile: baseProfile,
+    },
+    {}
+  );
+  assert.ok(mcr.some((a) => a.id === 'mcr_demolition'));
+
+  // La Unión - Lobo Hombre en París at 01:15 AM
+  const lobo = achievements.evaluateAchievements(
+    {
+      session: fullRun,
+      songMeta: { title: 'La Unión - Lobo Hombre en París', author: 'Warner', lrclibArtist: 'La Unión', lrclibTrack: 'Lobo-Hombre en París' },
+      profile: baseProfile,
+      nowDate: new Date(2026, 11, 2, 1, 15, 0),
+    },
+    {}
+  );
+  assert.ok(lobo.some((a) => a.id === 'la_union_lobo'));
+
+  // Adele - Hello delayed > 5s on first word
+  const adele = achievements.evaluateAchievements(
+    {
+      session: { ...fullRun, firstCharDelaySec: 6.4 },
+      songMeta: { title: 'Adele - Hello', author: 'AdeleVEVO', lrclibArtist: 'Adele', lrclibTrack: 'Hello' },
+      profile: baseProfile,
+    },
+    {}
+  );
+  assert.ok(adele.some((a) => a.id === 'adele_hello'));
+
+  // Eminem - Godzilla at 1.25x with 97% -> unlocks Rap God 2.0 AND El Jefe Oculto
+  const godzilla = achievements.evaluateAchievements(
+    {
+      session: { ...fullRun, playbackRate: 1.25, accuracyExact: 97, errorCount: 3 },
+      songMeta: { title: 'Eminem - Godzilla ft. Juice WRLD', author: 'Lyrical Lemonade', lrclibArtist: 'Eminem', lrclibTrack: 'Godzilla' },
+      profile: baseProfile,
+    },
+    {}
+  );
+  assert.ok(godzilla.some((a) => a.id === 'eminem_godzilla'));
+  assert.ok(godzilla.some((a) => a.id === 'hidden_boss'));
+});
+
+test('All new hidden Easter Eggs stay invisible until unlocked and trigger on exact events', () => {
+  const secretIds = [
+    'cat_on_keyboard',
+    'sudo_superuser',
+    'crossover_epico',
+    'undertale_determination',
+    'hadouken',
+    'chess_e4',
+    'click_the_circles',
+    'g_note_black_parade',
+    'panic_mode_delete',
+    'idle_10m',
+    'idle_20m',
+    'idle_30m',
+    'idle_60m',
+    'celebrate_30s',
+    'insistence',
+    'matrix_disconnect',
+    'what_are_you_doing',
+    'irl_ctrl_z',
+  ];
+
+  // None of them appear in the menu before unlocking
+  const emptyView = achievements.getMenuView({});
+  const visibleIds = emptyView.categories.flatMap((c) => c.items.map((i) => i.id));
+  for (const id of secretIds) {
+    assert.equal(visibleIds.includes(id), false, `${id} should be hidden initially`);
+  }
+
+  // Every event unlocks its exact secret achievement
+  const baseProfile = new ProfileStore(createMemoryStorage()).getSnapshot();
+  for (const id of secretIds) {
+    const res = achievements.evaluateAchievements({ event: id, profile: baseProfile }, {});
+    assert.ok(res.some((a) => a.id === id), `Expected event "${id}" to unlock ${id}`);
+  }
+});

@@ -710,6 +710,20 @@ button {
   height: 16px;
 }
 
+.volume-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 4px;
+}
+
+.volume-slider {
+  width: 64px;
+  height: 5px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 .progress-row {
   display: flex;
   align-items: center;
@@ -867,6 +881,13 @@ button {
   text-decoration: underline;
   text-decoration-thickness: 2px;
   text-underline-offset: 4px;
+}
+
+/* Hidden Mod: fade out the second half of pending characters once the user starts typing */
+.lyric-display.is-hidden-mod .ch-hidden-fade {
+  opacity: 0.08;
+  filter: blur(2.5px);
+  transition: opacity 220ms ease, filter 220ms ease;
 }
 
 /* Caret right before the current active character */

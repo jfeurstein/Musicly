@@ -9,12 +9,13 @@
    *  3. Cover-Art Visualizer + Timed Karaoke mode (when network/label blocks all YouTube embeds)
    */
   class YouTubePlayerAdapter {
-    constructor({ containerId, onTick, onStateChange, onError, onReady }) {
+    constructor({ containerId, onTick, onStateChange, onError, onReady, onVolumeChange }) {
       this.containerId = containerId;
       this.onTick = onTick || (() => {});
       this.onStateChange = onStateChange || (() => {});
       this.onError = onError || (() => {});
       this.onReady = onReady || (() => {});
+      this.onVolumeChange = onVolumeChange || (() => {});
 
       this.mode = 'youtube'; // 'youtube' | 'local' | 'timer'
       this.player = null;
@@ -23,6 +24,8 @@
       this.isPlayerReady = false;
       this.tickTimer = null;
       this.playbackRate = 1;
+      this.volume = 100;
+      this.lastObservedYtVolume = null;
       this.currentState = -1;
       this.apiPromise = null;
 
@@ -160,6 +163,10 @@
             if (seq !== this.frameSeq) return;
             this.isPlayerReady = true;
             this.setPlaybackRate(this.playbackRate);
+            if (this.volume !== 100) {
+              this.setVolume(this.volume, true);
+            }
+            this.lastObservedYtVolume = this.getVolume();
             this.startTickLoop();
             this.onReady();
             if (autoplay) {
@@ -206,6 +213,7 @@
       el.src = this.localObjectUrl;
       el.controls = true;
       el.playbackRate = this.playbackRate;
+      el.volume = Math.max(0, Math.min(1, this.volume / 100));
       el.style.width = '100%';
       el.style.height = isAudioOnly ? '54px' : '100%';
       el.style.objectFit = 'contain';
@@ -220,6 +228,13 @@
       el.addEventListener('play', () => this.onStateChange(1));
       el.addEventListener('pause', () => this.onStateChange(2));
       el.addEventListener('ended', () => this.onStateChange(0));
+      el.addEventListener('volumechange', () => {
+        const nextVol = el.muted ? 0 : Math.round(el.volume * 100);
+        if (nextVol !== this.volume) {
+          this.volume = nextVol;
+          this.onVolumeChange(nextVol);
+        }
+      });
 
       wrapperEl.appendChild(el);
       this.localMediaEl = el;
@@ -281,6 +296,15 @@
         const currentTime = this.getCurrentTime();
         const duration = this.getDuration();
         const playing = this.isPlaying();
+
+        // Detect volume changes made inside the embedded YouTube controls
+        const ytVol = this.getVolume();
+        if (this.lastObservedYtVolume !== null && ytVol !== this.lastObservedYtVolume) {
+          this.lastObservedYtVolume = ytVol;
+          this.volume = ytVol;
+          this.onVolumeChange(ytVol);
+        }
+
         this.onTick({ currentTime, duration, isPlaying: playing });
       }, 50);
     }
@@ -360,6 +384,51 @@
           // Ignore unsupported rate
         }
       }
+    }
+
+    setVolume(vol, silent = false) {
+      const clamped = Math.max(0, Math.min(100, Math.round(Number(vol) || 0)));
+      const changed = clamped !== this.volume;
+      this.volume = clamped;
+      this.lastObservedYtVolume = clamped;
+
+      if (this.mode === 'local' && this.localMediaEl) {
+        this.localMediaEl.muted = clamped === 0;
+        this.localMediaEl.volume = clamped / 100;
+      } else if (this.mode === 'youtube' && this.player && this.isPlayerReady) {
+        try {
+          if (clamped === 0 && typeof this.player.mute === 'function') {
+            this.player.mute();
+          } else {
+            if (typeof this.player.unMute === 'function') this.player.unMute();
+            if (typeof this.player.setVolume === 'function') this.player.setVolume(clamped);
+          }
+        } catch {
+          // Ignore YouTube API errors
+        }
+      }
+
+      if (changed && !silent) {
+        this.onVolumeChange(clamped);
+      }
+    }
+
+    getVolume() {
+      if (this.mode === 'local' && this.localMediaEl) {
+        return this.localMediaEl.muted ? 0 : Math.round(this.localMediaEl.volume * 100);
+      }
+      if (this.mode === 'youtube' && this.player && this.isPlayerReady) {
+        try {
+          if (typeof this.player.isMuted === 'function' && this.player.isMuted()) return 0;
+          if (typeof this.player.getVolume === 'function') {
+            const v = this.player.getVolume();
+            if (Number.isFinite(v)) return Math.round(v);
+          }
+        } catch {
+          // Ignore
+        }
+      }
+      return this.volume;
     }
 
     getCurrentTime() {

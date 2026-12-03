@@ -29,6 +29,8 @@
         songsCompleted: 0,
         linesCompleted: 0,
         charsTyped: 0,
+        totalWordsTyped: 0,
+        totalActiveTypingMs: 0,
         cleanAccentedChars: 0,
         bestScore: 0,
         bestWpm: 0,
@@ -41,8 +43,28 @@
         skipsUsed: 0,
         tipsViewed: 0,
         themeSwitches: 0,
+        uiCustomized: 0,
+        customUrlLoaded: 0,
+        abandonedMidSong: 0,
+        volumeChanged: 0,
         accentedSongsCompleted: 0,
         nonAccentedSongsCompleted: 0,
+        globalCleanWordsStreak: 0,
+        bestGlobalCleanWordsStreak: 0,
+        consecutiveHighAcc95Songs: 0,
+        bestConsecutiveHighAcc95Songs: 0,
+        consecutiveNoHit4MinSongs: 0,
+        bestConsecutiveNoHit4MinSongs: 0,
+        consecutiveFast95Songs: 0,
+        bestConsecutiveFast95Songs: 0,
+        lateNightWpmRecordsDate: null,
+        lateNightWpmRecordsCount: 0,
+      },
+      daily: {
+        dateKey: null,
+        uniqueSongIds: [],
+        hadSlowSong: false,
+        hadFastSong: false,
       },
       streak: {
         current: 0,
@@ -82,6 +104,14 @@
       updatedAt: new Date().toISOString(),
       totals: { ...base.totals, ...(raw.totals || {}) },
       counters: { ...base.counters, ...(raw.counters || {}) },
+      daily: {
+        dateKey: raw.daily?.dateKey || null,
+        uniqueSongIds: Array.isArray(raw.daily?.uniqueSongIds)
+          ? raw.daily.uniqueSongIds.slice(-100)
+          : [],
+        hadSlowSong: Boolean(raw.daily?.hadSlowSong),
+        hadFastSong: Boolean(raw.daily?.hadFastSong),
+      },
       streak: {
         current: Number(raw.streak?.current) || 0,
         best: Number(raw.streak?.best) || 0,
@@ -131,11 +161,35 @@
     }
 
     getSnapshot() {
+      const songList = Object.values(this.data.songs || {}).filter(
+        (s) => Array.isArray(s.attempts) && s.attempts.length > 0
+      );
+      const uniquePlatinumSSSongs = songList.filter(
+        (s) => s.everPlatinumSS || s.bestRankId === 'SS_PLATINUM'
+      ).length;
+      const uniqueAvgOver80WpmSongs = songList.filter((s) => {
+        const avg =
+          typeof s.avgWpm === 'number'
+            ? s.avgWpm
+            : s.attempts.reduce((sum, a) => sum + (Number(a.wpm) || 0), 0) / s.attempts.length;
+        return avg > 80;
+      }).length;
+      const maxPlayCountSingleSong = songList.reduce(
+        (max, s) => Math.max(max, Number(s.playCount) || 0),
+        0
+      );
+      const maxWpmBreaksSingleSong = songList.reduce(
+        (max, s) => Math.max(max, Number(s.wpmRecordBreaksCount) || 0),
+        0
+      );
+
       return {
         ...this.data,
-        uniqueSongsCompleted: Object.values(this.data.songs).filter(
-          (s) => Array.isArray(s.attempts) && s.attempts.length > 0
-        ).length,
+        uniqueSongsCompleted: songList.length,
+        uniquePlatinumSSSongs,
+        uniqueAvgOver80WpmSongs,
+        maxPlayCountSingleSong,
+        maxWpmBreaksSingleSong,
       };
     }
 
@@ -144,6 +198,60 @@
         this.data.counters[counterName] += 1;
         this.save();
       }
+    }
+
+    recordWordProgress(wordDelta, wordReset) {
+      if (wordReset) {
+        this.data.counters.globalCleanWordsStreak = 0;
+      }
+      if (wordDelta > 0) {
+        this.data.counters.globalCleanWordsStreak =
+          (Number(this.data.counters.globalCleanWordsStreak) || 0) + wordDelta;
+        if (
+          this.data.counters.globalCleanWordsStreak >
+          (Number(this.data.counters.bestGlobalCleanWordsStreak) || 0)
+        ) {
+          this.data.counters.bestGlobalCleanWordsStreak =
+            this.data.counters.globalCleanWordsStreak;
+        }
+      }
+      if (wordDelta > 0 || wordReset) {
+        this.save();
+      }
+    }
+
+    recordSongRestart(videoId, title = '', author = '') {
+      const key = videoId || `${title}::${author}`;
+      if (!key) return 0;
+      if (!this.data.songs[key]) {
+        this.data.songs[key] = {
+          videoId,
+          title: title || 'YouTube',
+          author: author || 'YouTube',
+          lrclibArtist: '',
+          lrclibTrack: '',
+          thumbnail: videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : '',
+          url: videoId ? `https://www.youtube.com/watch?v=${videoId}` : '',
+          playCount: 0,
+          restartsCount: 1,
+          wpmRecordBreaksCount: 0,
+          hadBelow70Acc: false,
+          hadBelow80FirstTry: false,
+          everPlatinumSS: false,
+          avgWpm: 0,
+          bestScore: 0,
+          bestRankId: 'E',
+          bestRankTier: 0,
+          bestWpm: 0,
+          bestAccuracy: 0,
+          bestCombo: 0,
+          attempts: [],
+        };
+      } else {
+        this.data.songs[key].restartsCount = (Number(this.data.songs[key].restartsCount) || 0) + 1;
+      }
+      this.save();
+      return this.data.songs[key].restartsCount;
     }
 
     updateCompanion(patch = {}) {
@@ -197,6 +305,7 @@
       lrclibArtist,
       lrclibTrack,
       thumbnail,
+      duration = 0,
       score,
       rankId,
       rankTier,
@@ -206,6 +315,8 @@
       errorCount,
       karaokePauseCount,
       completedCount,
+      wordsCompletedCount = 0,
+      activeTypingMs = 0,
       cleanAccentedChars,
       playbackRate,
       nowDate = new Date(),
@@ -215,9 +326,21 @@
       const hadPreviousAttempts = Boolean(existing && existing.attempts?.length > 0);
       const prevBestScore = existing?.bestScore || 0;
       const prevBestWpm = existing?.bestWpm || 0;
+      const hadBelow70Before = Boolean(
+        existing &&
+          (existing.hadBelow70Acc ||
+            (existing.attempts || []).some((a) => (Number(a.accuracy) || 0) < 70))
+      );
+      const hadBelow80FirstTry = Boolean(
+        existing &&
+          (existing.hadBelow80FirstTry ||
+            (existing.firstAttempt && (Number(existing.firstAttempt.accuracy) || 0) < 80))
+      );
 
       const beatPreviousRecord =
         hadPreviousAttempts && (score > prevBestScore || wpm > prevBestWpm);
+      const beatPreviousWpm = hadPreviousAttempts && wpm > prevBestWpm;
+      const wpmGainOverPrevBest = hadPreviousAttempts ? wpm - prevBestWpm : 0;
 
       const attempt = {
         at: nowDate.toISOString(),
@@ -231,16 +354,23 @@
         speed: playbackRate || 1,
       };
 
-      if (!existing) {
+      if (!existing || !hadPreviousAttempts) {
+        const prevRestarts = Number(existing?.restartsCount) || 0;
         this.data.songs[key] = {
           videoId,
           title: title || 'YouTube',
           author: author || 'YouTube',
           lrclibArtist: lrclibArtist || '',
           lrclibTrack: lrclibTrack || '',
-          thumbnail: thumbnail || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+          thumbnail: thumbnail || (videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : ''),
           url: videoId ? `https://www.youtube.com/watch?v=${videoId}` : '',
           playCount: 1,
+          restartsCount: prevRestarts,
+          wpmRecordBreaksCount: 0,
+          hadBelow70Acc: accuracyExact < 70,
+          hadBelow80FirstTry: accuracyExact < 80,
+          everPlatinumSS: rankId === 'SS_PLATINUM',
+          avgWpm: wpm,
           firstPlayedAt: attempt.at,
           lastPlayedAt: attempt.at,
           firstAttempt: attempt,
@@ -260,6 +390,18 @@
         existing.playCount = (existing.playCount || 0) + 1;
         existing.lastPlayedAt = attempt.at;
         existing.attempts = [...(existing.attempts || []), attempt].slice(-25);
+
+        if (beatPreviousWpm) {
+          existing.wpmRecordBreaksCount = (Number(existing.wpmRecordBreaksCount) || 0) + 1;
+        }
+        if (accuracyExact < 70) {
+          existing.hadBelow70Acc = true;
+        }
+        if (rankId === 'SS_PLATINUM') {
+          existing.everPlatinumSS = true;
+        }
+        const sumWpm = existing.attempts.reduce((s, a) => s + (Number(a.wpm) || 0), 0);
+        existing.avgWpm = Number((sumWpm / existing.attempts.length).toFixed(1));
 
         if (score >= (existing.bestScore || 0)) {
           existing.bestScore = score;
@@ -282,6 +424,10 @@
       // Global totals
       this.data.totals.songsCompleted += 1;
       this.data.totals.linesCompleted += Number(completedCount) || 0;
+      this.data.totals.totalWordsTyped =
+        (Number(this.data.totals.totalWordsTyped) || 0) + (Number(wordsCompletedCount) || 0);
+      this.data.totals.totalActiveTypingMs =
+        (Number(this.data.totals.totalActiveTypingMs) || 0) + (Number(activeTypingMs) || 0);
       this.data.totals.cleanAccentedChars += Number(cleanAccentedChars) || 0;
       this.data.totals.totalScoreSum += Number(score) || 0;
       this.data.totals.totalWpmSum += Number(wpm) || 0;
@@ -297,6 +443,77 @@
         this.data.counters.nonAccentedSongsCompleted += 1;
       }
 
+      // Consecutive song streaks
+      if (accuracyExact > 95) {
+        this.data.counters.consecutiveHighAcc95Songs =
+          (Number(this.data.counters.consecutiveHighAcc95Songs) || 0) + 1;
+        if (
+          this.data.counters.consecutiveHighAcc95Songs >
+          (Number(this.data.counters.bestConsecutiveHighAcc95Songs) || 0)
+        ) {
+          this.data.counters.bestConsecutiveHighAcc95Songs =
+            this.data.counters.consecutiveHighAcc95Songs;
+        }
+      } else {
+        this.data.counters.consecutiveHighAcc95Songs = 0;
+      }
+
+      if (errorCount === 0 && accuracyExact >= 100 && duration >= 240) {
+        this.data.counters.consecutiveNoHit4MinSongs =
+          (Number(this.data.counters.consecutiveNoHit4MinSongs) || 0) + 1;
+        if (
+          this.data.counters.consecutiveNoHit4MinSongs >
+          (Number(this.data.counters.bestConsecutiveNoHit4MinSongs) || 0)
+        ) {
+          this.data.counters.bestConsecutiveNoHit4MinSongs =
+            this.data.counters.consecutiveNoHit4MinSongs;
+        }
+      } else {
+        this.data.counters.consecutiveNoHit4MinSongs = 0;
+      }
+
+      if (wpm >= 70 && accuracyExact >= 95) {
+        this.data.counters.consecutiveFast95Songs =
+          (Number(this.data.counters.consecutiveFast95Songs) || 0) + 1;
+        if (
+          this.data.counters.consecutiveFast95Songs >
+          (Number(this.data.counters.bestConsecutiveFast95Songs) || 0)
+        ) {
+          this.data.counters.bestConsecutiveFast95Songs =
+            this.data.counters.consecutiveFast95Songs;
+        }
+      } else {
+        this.data.counters.consecutiveFast95Songs = 0;
+      }
+
+      // Daily tracking (Calentando Motores + Teclado Todo Terreno)
+      const todayKey = toLocalDateKey(nowDate);
+      if (this.data.daily.dateKey !== todayKey) {
+        this.data.daily = {
+          dateKey: todayKey,
+          uniqueSongIds: [],
+          hadSlowSong: false,
+          hadFastSong: false,
+        };
+      }
+      if (!this.data.daily.uniqueSongIds.includes(key)) {
+        this.data.daily.uniqueSongIds.push(key);
+      }
+      if (wpm > 0 && wpm < 40) this.data.daily.hadSlowSong = true;
+      if (wpm > 90) this.data.daily.hadFastSong = true;
+
+      // Late-night WPM record tracker (2:00 AM - 4:00 AM)
+      const hr = nowDate.getHours();
+      if (beatPreviousWpm && hr >= 2 && hr < 4) {
+        if (this.data.counters.lateNightWpmRecordsDate !== todayKey) {
+          this.data.counters.lateNightWpmRecordsDate = todayKey;
+          this.data.counters.lateNightWpmRecordsCount = 1;
+        } else {
+          this.data.counters.lateNightWpmRecordsCount =
+            (Number(this.data.counters.lateNightWpmRecordsCount) || 0) + 1;
+        }
+      }
+
       if (this.data.ranksCount[rankId] !== undefined) {
         this.data.ranksCount[rankId] += 1;
       }
@@ -306,9 +523,14 @@
 
       return {
         beatPreviousRecord,
+        beatPreviousWpm,
+        wpmGainOverPrevBest,
+        isFirstAttempt: !hadPreviousAttempts,
         hadPreviousAttempts,
         prevBestScore,
         prevBestWpm,
+        aveFenixTriggered: hadBelow70Before && accuracyExact > 95,
+        matchupDominadoTriggered: hadBelow80FirstTry && errorCount === 0 && accuracyExact >= 100,
         songRecord: this.data.songs[key],
       };
     }

@@ -59,6 +59,11 @@
       artist: 'Pop · Español',
       url: 'https://www.youtube.com/watch?v=tIpzfs5tBJU',
     },
+    {
+      title: 'Eminem - Godzilla (feat. Juice WRLD)',
+      artist: '🔥 Jefe Oculto · Rap Extremo',
+      url: 'https://www.youtube.com/watch?v=r_0JjYUe5jo',
+    },
   ];
 
   function loadPrefs() {
@@ -73,6 +78,9 @@
       gapThreshold: 6,
       showNextPreview: true,
       videoHidden: false,
+      hiddenMod: false,
+      oneHandHonor: false,
+      volume: 100,
     };
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
@@ -147,15 +155,30 @@
     currentTime: 0,
     duration: 0,
     isPlaying: false,
+    isLoadingSong: false,
     skipOpportunity: null,
     isComposing: false,
     activeSourceTab: 'youtube',
     activePerfTab: 'overview',
     activeAchCategory: 'first_session',
     restartTimestamps: [],
+    suddenDeathArmedForVideoId: null,
     unlockedDuringCurrentRun: [],
     companionTipIdx: -1,
     companionBubbleTimer: null,
+    companionRapidClicks: [],
+    lastVolumeBeforeMute: 100,
+    loadingClickCount: 0,
+    idleFirst10sChecked: false,
+    // Easter Egg trackers
+    pressedKeys: new Set(),
+    recentKeyHits: [],
+    hadoukenBuffer: [],
+    homeCharBuffer: [],
+    lastActivityAt: Date.now(),
+    resultsIdleStartAt: null,
+    lastSelectionText: '',
+    sameSelectionStreak: 0,
     lastRenderedLineIdx: -1,
     toastTimer: null,
   };
@@ -203,6 +226,10 @@
     btnNextLine: document.getElementById('btnNextLine'),
     btnQuickSource: document.getElementById('btnQuickSource'),
     btnToggleVideo: document.getElementById('btnToggleVideo'),
+    btnMuteToggle: document.getElementById('btnMuteToggle'),
+    iconVolumeOn: document.getElementById('iconVolumeOn'),
+    iconVolumeMuted: document.getElementById('iconVolumeMuted'),
+    volumeSlider: document.getElementById('volumeSlider'),
     progressTrack: document.getElementById('progressTrack'),
     progressFill: document.getElementById('progressFill'),
     timeDisplay: document.getElementById('timeDisplay'),
@@ -234,6 +261,7 @@
     urlForm: document.getElementById('urlForm'),
     youtubeUrlInput: document.getElementById('youtubeUrlInput'),
     btnPasteUrl: document.getElementById('btnPasteUrl'),
+    btnLoadSong: document.getElementById('btnLoadSong'),
     urlErrorMsg: document.getElementById('urlErrorMsg'),
     recentSongsBlock: document.getElementById('recentSongsBlock'),
     recentSongsList: document.getElementById('recentSongsList'),
@@ -268,6 +296,8 @@
     gapThresholdVal: document.getElementById('gapThresholdVal'),
     toggleNextPreview: document.getElementById('toggleNextPreview'),
     toggleShowCompanion: document.getElementById('toggleShowCompanion'),
+    toggleHiddenMod: document.getElementById('toggleHiddenMod'),
+    toggleOneHandMode: document.getElementById('toggleOneHandMode'),
 
     completeModal: document.getElementById('completeModal'),
     completeSongName: document.getElementById('completeSongName'),
@@ -497,14 +527,26 @@
     containerId: 'ytPlayerContainer',
     onReady: () => {
       player.setPlaybackRate(prefs.playbackRate);
+      player.setVolume(prefs.volume, true);
       tryPlayerMetadataFallback();
     },
     onStateChange: (ytState) => {
       const playing = ytState === 1 || (window.YT && ytState === window.YT.PlayerState.PLAYING);
+      const paused = ytState === 2 || (window.YT && ytState === window.YT.PlayerState.PAUSED);
+      if (paused && state.isPlaying && !engine.isKaraokePaused) {
+        engine.recordExternalPause();
+      }
       state.isPlaying = Boolean(playing);
       dom.visualizerEq.classList.toggle('is-playing', state.isPlaying);
       updatePlayPauseIcon();
       tryPlayerMetadataFallback();
+    },
+    onVolumeChange: (vol) => {
+      prefs.volume = vol;
+      updateVolumeUI(vol);
+      savePrefs(prefs);
+      profileStore.incrementCounter('volumeChanged');
+      checkAndUnlockAchievements({ event: 'volume_changed' });
     },
     onError: (code) => {
       // YouTube error 100 / 101 / 150 / 153 = unavailable or embedding restricted
@@ -525,9 +567,15 @@
       const tickResult = engine.onTimeUpdate(currentTime, isPlaying);
       state.skipOpportunity = tickResult.skipOpportunity || null;
 
+      if (engine.idleFirst10sTriggered && !state.idleFirst10sChecked) {
+        state.idleFirst10sChecked = true;
+        checkAndUnlockAchievements({ event: 'idle_first_10s' });
+      }
+
       if (tickResult.action === 'karaoke-pause') {
         player.pause();
         renderStatusBanner();
+        checkAndUnlockAchievements({ event: 'karaoke_pause' });
         dom.typingInput.focus();
       } else if (tickResult.action === 'advance-line') {
         dom.typingInput.value = '';
@@ -550,6 +598,18 @@
     },
   });
 
+  function updateVolumeUI(vol) {
+    const v = Math.max(0, Math.min(100, Math.round(Number(vol) || 0)));
+    if (dom.volumeSlider) dom.volumeSlider.value = String(v);
+    if (dom.iconVolumeOn) dom.iconVolumeOn.classList.toggle('hidden', v === 0);
+    if (dom.iconVolumeMuted) dom.iconVolumeMuted.classList.toggle('hidden', v > 0);
+  }
+
+  function markUiCustomized() {
+    profileStore.incrementCounter('uiCustomized');
+    checkAndUnlockAchievements({ event: 'ui_customized' });
+  }
+
   // =========================================================================
   // UI Helpers & Modals
   // =========================================================================
@@ -571,12 +631,18 @@
     closeAllModals();
     dom.toast.classList.add('hidden');
     modalEl.classList.remove('hidden');
+    if (modalEl === dom.completeModal) {
+      state.resultsIdleStartAt = Date.now();
+    } else {
+      state.resultsIdleStartAt = null;
+    }
   }
 
   function closeAllModals() {
     ALL_MODALS.forEach((m) => {
       if (m) m.classList.add('hidden');
     });
+    state.resultsIdleStartAt = null;
   }
 
   // =========================================================================
@@ -662,6 +728,7 @@
     dom.btnNextLine.title = i18n.t('nextLine');
     dom.btnQuickSource.title = i18n.t('lyricsSource');
     dom.btnToggleVideo.title = i18n.t('hideVideo');
+    if (dom.btnMuteToggle) dom.btnMuteToggle.title = i18n.t('volumeLabel');
     dom.btnCompanionTip.title = i18n.t('companionTipHint');
     dom.btnCustomizeCompanion.title = i18n.t('companionCustomizeTitle');
 
@@ -691,6 +758,7 @@
       gapThresholdSec: prefs.gapThreshold,
     });
     player.setPlaybackRate(prefs.playbackRate);
+    updateVolumeUI(prefs.volume);
 
     dom.toggleKaraokePause.checked = prefs.karaokePause;
     dom.toggleAutoSkip.checked = prefs.autoSkip;
@@ -698,6 +766,9 @@
     dom.gapThresholdVal.textContent = `${prefs.gapThreshold}${i18n.t('secondsUnit')}`;
     dom.toggleNextPreview.checked = prefs.showNextPreview;
     dom.toggleShowCompanion.checked = profileStore.data.companion.visible !== false;
+    if (dom.toggleHiddenMod) dom.toggleHiddenMod.checked = Boolean(prefs.hiddenMod);
+    if (dom.toggleOneHandMode) dom.toggleOneHandMode.checked = Boolean(prefs.oneHandHonor);
+    dom.lyricDisplay.classList.toggle('is-hidden-mod', Boolean(prefs.hiddenMod));
     dom.dockSkip.classList.toggle('is-active', prefs.autoSkip);
     dom.mainStage.classList.toggle('video-hidden', prefs.videoHidden);
     dom.btnToggleVideo.classList.toggle('is-active', prefs.videoHidden);
@@ -709,6 +780,7 @@
 
     renderCompanionWidget();
     renderNextLinePreview();
+    renderTypingArea(false);
     savePrefs(prefs);
   }
 
@@ -730,6 +802,7 @@
       thumbnail: state.song.video?.thumbnail || '',
       lrclibArtist: activeLrc?.artistName || '',
       lrclibTrack: activeLrc?.trackName || '',
+      lrclibAlbum: activeLrc?.albumName || '',
     };
   }
 
@@ -1299,10 +1372,15 @@
     }
 
     const chars = engine.getRenderedChars();
+    const fadeStartIdx = Math.ceil(chars.length * 0.5);
+    const applyHiddenFade = Boolean(prefs.hiddenMod) && !completed && engine.typedText.length > 0;
     const html = chars
-      .map((item) => {
+      .map((item, idx) => {
         const cls = ['ch', `ch-${item.state}`];
         if (item.isCursor) cls.push('ch-cursor');
+        if (applyHiddenFade && item.state === 'pending' && idx >= fadeStartIdx) {
+          cls.push('ch-hidden-fade');
+        }
         return `<span class="${cls.join(' ')}">${escapeHtml(item.char)}</span>`;
       })
       .join('');
@@ -1356,11 +1434,32 @@
   // Loading Songs & Switching Subtitle / LRCLIB Sources
   // =========================================================================
 
+  function inspectSearchEasterEggs(rawText, isSubmit = false) {
+    const clean = String(rawText || '').trim().toLowerCase();
+    if (!clean) return false;
+
+    if (clean === 'sudo' || clean === 'sudo su' || /\bsudo(\s+su)?\b/.test(clean)) {
+      checkAndUnlockAchievements({ event: 'sudo_superuser' });
+    }
+    if (/\b(kashux|kali)\b/.test(clean)) {
+      checkAndUnlockAchievements({ event: 'crossover_epico' });
+    }
+    if (/\b(undertale|megalovania)\b/.test(clean)) {
+      checkAndUnlockAchievements({ event: 'undertale_determination' });
+    }
+    if (isSubmit && /^g{5,}$/i.test(clean)) {
+      checkAndUnlockAchievements({ event: 'g_note_black_parade' });
+      return true;
+    }
+    return false;
+  }
+
   function activateCues(source, cues) {
     state.activeSource = source;
     engine.loadCues(cues);
     state.unlockedDuringCurrentRun = [];
     state.restartTimestamps = [];
+    state.idleFirst10sChecked = false;
     state.lastRenderedLineIdx = -1;
     dom.typingInput.value = '';
     dom.typingInput.classList.remove('is-error', 'is-completed');
@@ -1374,17 +1473,38 @@
     }
   }
 
-  async function loadSongByUrl(rawUrl) {
+  async function loadSongByUrl(rawUrl, options = {}) {
     const trimmed = String(rawUrl || '').trim();
+    const gNoteHit = inspectSearchEasterEggs(trimmed, true);
+
     if (!trimmed) {
       dom.urlErrorMsg.textContent = i18n.t('invalidUrl');
       dom.urlErrorMsg.classList.remove('hidden');
       return;
     }
 
+    if (gNoteHit) {
+      dom.urlErrorMsg.textContent = '🎹 When I was a young boy...';
+      dom.urlErrorMsg.classList.remove('hidden');
+      return;
+    }
+
+    // "Retirada Táctica": leaving a song halfway through before finishing it
+    if (
+      state.song &&
+      !engine.isFinished &&
+      engine.cues.length > 0 &&
+      (engine.completedIndices.size >= 1 || engine.totalKeystrokes >= 15)
+    ) {
+      profileStore.incrementCounter('abandonedMidSong');
+      checkAndUnlockAchievements({ event: 'abandoned_song' });
+    }
+
     dom.urlErrorMsg.classList.add('hidden');
     closeAllModals();
 
+    state.isLoadingSong = true;
+    state.loadingClickCount = 0;
     dom.emptyMascot.classList.add('hidden');
     dom.embedErrorOverlay.classList.add('hidden');
     dom.loadingOverlay.classList.remove('hidden');
@@ -1412,11 +1532,21 @@
       state.triedAlternativeIds = new Set();
       state.searchedAlternativesOnce = false;
       state.song = data;
+      state.suddenDeathArmedForVideoId = null;
       state.selectedYtTrackId = data.youtube?.selectedTrackId || null;
       state.selectedLrclibId = data.lrclib?.bestMatch?.id || null;
       state.duration = data.video.duration || 0;
       state.currentTime = 0;
       state.skipOpportunity = null;
+
+      // "DJ Personal": loaded a song not present in main suggested list
+      const isSuggested =
+        Boolean(options.fromSuggestion) ||
+        SUGGESTED_SONGS.some((s) => s.url.includes(data.video.videoId));
+      if (!isSuggested) {
+        profileStore.incrementCounter('customUrlLoaded');
+        checkAndUnlockAchievements({ event: 'custom_url_loaded' });
+      }
 
       saveRecentSong({
         videoId: data.video.videoId,
@@ -1468,6 +1598,8 @@
       dom.urlErrorMsg.textContent = i18n.t('loadError');
       dom.urlErrorMsg.classList.remove('hidden');
     } finally {
+      state.isLoadingSong = false;
+      state.loadingClickCount = 0;
       dom.loadingOverlay.classList.add('hidden');
     }
   }
@@ -1588,10 +1720,16 @@
   }
 
   async function searchLrclibManual(query) {
-    if (!query.trim()) return;
+    const trimmed = String(query || '').trim();
+    const gNoteHit = inspectSearchEasterEggs(trimmed, true);
+    if (!trimmed) return;
+    if (gNoteHit) {
+      dom.lrclibResultsList.innerHTML = `<p class="modal-desc">🎹 When I was a young boy...</p>`;
+      return;
+    }
     dom.lrclibResultsList.innerHTML = `<p class="modal-desc">${escapeHtml(i18n.t('loadingSong'))}</p>`;
     try {
-      const data = await lyricsClient.searchLrclibHybrid(query.trim(), state.duration || 0);
+      const data = await lyricsClient.searchLrclibHybrid(trimmed, state.duration || 0);
       if (state.song) {
         state.song.lrclib = {
           ...state.song.lrclib,
@@ -1631,7 +1769,7 @@
 
     dom.suggestedSongsList.innerHTML = SUGGESTED_SONGS.map(
       (item) => `
-      <button type="button" class="song-item btn-anim" data-song-url="${escapeHtml(item.url)}">
+      <button type="button" class="song-item btn-anim" data-song-url="${escapeHtml(item.url)}" data-from-suggestion="1">
         <div class="song-item-info">
           <span class="song-item-title">${escapeHtml(item.title)}</span>
           <span class="song-item-meta">${escapeHtml(item.artist)}</span>
@@ -1652,8 +1790,19 @@
     state.restartTimestamps = state.restartTimestamps.filter((t) => now - t < 60000);
     state.restartTimestamps.push(now);
 
+    const songMeta = getCurrentSongMeta();
+    // "Modo Sudden Death": restarted right after the very first mistake
+    if (!engine.isFinished && engine.errorCount === 1) {
+      state.suddenDeathArmedForVideoId = songMeta.videoId || songMeta.title;
+    } else if (engine.isFinished || engine.errorCount !== 1) {
+      state.suddenDeathArmedForVideoId = null;
+    }
+
+    profileStore.recordSongRestart(songMeta.videoId, songMeta.title, songMeta.author);
+
     engine.restart();
     state.unlockedDuringCurrentRun = [];
+    state.idleFirst10sChecked = false;
     state.lastRenderedLineIdx = -1;
     state.skipOpportunity = null;
     dom.typingInput.value = '';
@@ -1709,14 +1858,19 @@
   function processTypingValue(rawValue) {
     if (!state.song || state.isComposing) return;
 
-    const prevCombo = engine.combo;
-    const result = engine.handleInput(rawValue, Date.now());
+    const prevStats = engine.getStats();
+    const result = engine.handleInput(rawValue, Date.now(), state.currentTime);
     if (result.hadError) {
       dom.typingInput.classList.remove('is-error');
       void dom.typingInput.offsetWidth;
       dom.typingInput.classList.add('is-error');
     } else {
       dom.typingInput.classList.remove('is-error');
+    }
+
+    // Track cross-song clean word streak ("Memoria Muscular")
+    if (result.wordDelta > 0 || result.wordReset) {
+      profileStore.recordWordProgress(result.wordDelta, result.wordReset);
     }
 
     // Keep input synced to engine bounded text
@@ -1736,10 +1890,25 @@
     updateSkipButton();
 
     const stats = engine.getStats();
-    const crossedComboMilestone =
-      (prevCombo < 50 && stats.combo >= 50) || (prevCombo < 250 && stats.combo >= 250);
+    const shouldCheckLive =
+      !result.finishedSong &&
+      (result.completedLine ||
+        result.hadError ||
+        result.wordDelta > 0 ||
+        (prevStats.combo < 50 && stats.combo >= 50) ||
+        (prevStats.combo < 250 && stats.combo >= 250) ||
+        (prevStats.backspaceCount <= 30 && stats.backspaceCount > 30) ||
+        (!prevStats.usedCtrlBackspace && stats.usedCtrlBackspace) ||
+        (!prevStats.perfectParryTriggered && stats.perfectParryTriggered) ||
+        (!prevStats.lastLetterChoke && stats.lastLetterChoke) ||
+        (!prevStats.punctualStartTriggered && stats.punctualStartTriggered) ||
+        (prevStats.firstCharDelaySec === null && stats.firstCharDelaySec !== null) ||
+        (prevStats.peakWpm < 60 && stats.peakWpm >= 60) ||
+        (prevStats.peakWpm2s < 100 && stats.peakWpm2s >= 100) ||
+        (prevStats.maxConsecutiveFramePerfectLines < 15 &&
+          stats.maxConsecutiveFramePerfectLines >= 15));
 
-    if (!result.finishedSong && (result.completedLine || crossedComboMilestone)) {
+    if (shouldCheckLive) {
       checkAndUnlockAchievements({
         event: result.completedCleanVerse ? 'clean_verse' : 'typing_progress',
       });
@@ -1749,6 +1918,11 @@
       const evalRes = scoring.evaluateSession(stats);
       const songMeta = getCurrentSongMeta();
       const nowDate = new Date();
+      const songDuration = Math.max(
+        state.duration || 0,
+        state.song.video?.duration || 0,
+        engine.getSongDurationEstimate()
+      );
 
       const recordRes = profileStore.recordCompletedSong({
         videoId: songMeta.videoId,
@@ -1757,6 +1931,7 @@
         lrclibArtist: songMeta.lrclibArtist,
         lrclibTrack: songMeta.lrclibTrack,
         thumbnail: songMeta.thumbnail,
+        duration: songDuration,
         score: evalRes.score,
         rankId: evalRes.rankId,
         rankTier: evalRes.rank.tier,
@@ -1766,17 +1941,41 @@
         errorCount: stats.errorCount,
         karaokePauseCount: stats.karaokePauseCount,
         completedCount: stats.completedCount,
+        wordsCompletedCount: stats.wordsCompletedCount,
+        activeTypingMs: stats.activeTypingMs,
         cleanAccentedChars: stats.cleanAccentedChars,
         playbackRate: prefs.playbackRate,
         nowDate,
       });
 
+      const songKey = songMeta.videoId || songMeta.title;
+      const suddenDeathArmed =
+        Boolean(state.suddenDeathArmedForVideoId) &&
+        state.suddenDeathArmedForVideoId === songKey;
+      state.suddenDeathArmedForVideoId = null;
+
+      const songTotalTries =
+        (Number(recordRes.songRecord?.playCount) || 0) +
+        (Number(recordRes.songRecord?.restartsCount) || 0);
+
       const fullSession = {
         ...stats,
         ...evalRes,
         finishedSong: true,
+        songDuration,
         playbackRate: prefs.playbackRate,
+        fontSize: prefs.fontSize,
+        hiddenModActive: Boolean(prefs.hiddenMod),
+        oneHandHonorActive: Boolean(prefs.oneHandHonor),
+        suddenDeathArmed,
+        songTotalTries,
+        isFirstAttempt: recordRes.isFirstAttempt,
         beatPreviousRecord: recordRes.beatPreviousRecord,
+        beatPreviousWpm: recordRes.beatPreviousWpm,
+        prevBestWpm: recordRes.prevBestWpm,
+        wpmGainOverPrevBest: recordRes.wpmGainOverPrevBest,
+        aveFenixTriggered: recordRes.aveFenixTriggered,
+        matchupDominadoTriggered: recordRes.matchupDominadoTriggered,
       };
 
       checkAndUnlockAchievements({
@@ -1833,6 +2032,136 @@
       openModal(dom.completeModal);
     }
   }
+
+  // =========================================================================
+  // Hidden Easter Egg Detectors (Search, Idle, Offline, Selection, Combos)
+  // =========================================================================
+
+  function attachSearchEasterEggs(inputEl) {
+    if (!inputEl) return;
+    let prevValue = '';
+    let singleBackspaceStreak = 0;
+    let peakTextBeforeDelete = '';
+    let ctrlZDeletedWord = '';
+    let lastKeyWasPlainBackspace = false;
+
+    inputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Backspace' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        lastKeyWasPlainBackspace = true;
+      } else {
+        lastKeyWasPlainBackspace = false;
+      }
+    });
+
+    inputEl.addEventListener('input', () => {
+      const val = inputEl.value;
+      inspectSearchEasterEggs(val, false);
+
+      if (val.length > prevValue.length) {
+        singleBackspaceStreak = 0;
+        if (val.length >= peakTextBeforeDelete.length) {
+          peakTextBeforeDelete = val;
+        }
+      } else if (val.length < prevValue.length) {
+        const diff = prevValue.length - val.length;
+        if (diff === 1 && lastKeyWasPlainBackspace) {
+          singleBackspaceStreak += 1;
+          if (val.length === 0) {
+            // "Modo Pánico": erased >= 12 chars one-by-one with Backspace
+            if (singleBackspaceStreak >= 12) {
+              checkAndUnlockAchievements({ event: 'panic_mode_delete' });
+            }
+            // "Ctrl+Z en la vida real": typed a long word (>=8 chars), deleted char-by-char, retyped identical word, deleted char-by-char again
+            const deletedTrimmed = peakTextBeforeDelete.trim().toLowerCase();
+            if (deletedTrimmed.length >= 8 && singleBackspaceStreak >= deletedTrimmed.length) {
+              if (ctrlZDeletedWord && ctrlZDeletedWord === deletedTrimmed) {
+                checkAndUnlockAchievements({ event: 'irl_ctrl_z' });
+                ctrlZDeletedWord = '';
+              } else {
+                ctrlZDeletedWord = deletedTrimmed;
+              }
+            }
+            singleBackspaceStreak = 0;
+            peakTextBeforeDelete = '';
+          }
+        } else {
+          // Used Ctrl+Backspace or Select-All + Delete
+          singleBackspaceStreak = 0;
+          if (val.length === 0) {
+            peakTextBeforeDelete = '';
+            ctrlZDeletedWord = '';
+          }
+        }
+      }
+
+      prevValue = val;
+    });
+  }
+
+  function recordUserActivity() {
+    state.lastActivityAt = Date.now();
+    if (!dom.completeModal.classList.contains('hidden')) {
+      state.resultsIdleStartAt = Date.now();
+    }
+  }
+
+  ['mousemove', 'mousedown', 'keydown', 'touchstart', 'wheel'].forEach((evtName) => {
+    window.addEventListener(evtName, recordUserActivity, { passive: true });
+  });
+
+  // Periodic Idle Watcher (Home screen 10m/20m/30m/60m & Results screen 30s)
+  window.setInterval(() => {
+    const now = Date.now();
+
+    if (!dom.completeModal.classList.contains('hidden') && state.resultsIdleStartAt) {
+      if (now - state.resultsIdleStartAt >= 30000) {
+        checkAndUnlockAchievements({ event: 'celebrate_30s' });
+      }
+      return;
+    }
+
+    const onMainMenu = !state.song && !isAnyModalOpen();
+    if (onMainMenu) {
+      const idleMs = now - state.lastActivityAt;
+      if (idleMs >= 10 * 60 * 1000) checkAndUnlockAchievements({ event: 'idle_10m' });
+      if (idleMs >= 20 * 60 * 1000) checkAndUnlockAchievements({ event: 'idle_20m' });
+      if (idleMs >= 30 * 60 * 1000) checkAndUnlockAchievements({ event: 'idle_30m' });
+      if (idleMs >= 60 * 60 * 1000) checkAndUnlockAchievements({ event: 'idle_60m' });
+    }
+  }, 5000);
+
+  // "Desconexión de la Matrix": going offline mid-song
+  window.addEventListener('offline', () => {
+    if (state.song && !engine.isFinished && engine.cues.length > 0) {
+      checkAndUnlockAchievements({ event: 'matrix_disconnect' });
+    }
+  });
+
+  // "¿Qué estás haciendo?": selecting the exact same text with mouse > 5 times in a row
+  document.addEventListener('mouseup', () => {
+    const sel = String(window.getSelection ? window.getSelection().toString() : '').trim();
+    if (sel.length < 2) return;
+    if (sel === state.lastSelectionText) {
+      state.sameSelectionStreak += 1;
+      if (state.sameSelectionStreak > 5) {
+        checkAndUnlockAchievements({ event: 'what_are_you_doing' });
+      }
+    } else {
+      state.lastSelectionText = sel;
+      state.sameSelectionStreak = 1;
+    }
+  });
+
+  // "Insistencia": clicking 10 times in a row while the app is loading
+  function registerLoadingClick() {
+    if (!state.isLoadingSong && dom.loadingOverlay.classList.contains('hidden')) return;
+    state.loadingClickCount += 1;
+    if (state.loadingClickCount >= 10) {
+      checkAndUnlockAchievements({ event: 'insistence' });
+    }
+  }
+  dom.loadingOverlay.addEventListener('click', registerLoadingClick);
+  if (dom.btnLoadSong) dom.btnLoadSong.addEventListener('click', registerLoadingClick);
 
   // =========================================================================
   // Event Bindings
@@ -1917,7 +2246,7 @@
   // Skip floating button
   dom.skipFloatingBtn.addEventListener('click', triggerManualSkip);
 
-  // Mini playback controls
+  // Mini playback controls & Volume ("Audiófilo")
   dom.btnPrevLine.addEventListener('click', () => jumpToLine(engine.currentIndex - 1));
   dom.btnNextLine.addEventListener('click', () => jumpToLine(engine.currentIndex + 1));
   dom.btnReplayLine.addEventListener('click', () => jumpToLine(engine.currentIndex));
@@ -1929,7 +2258,27 @@
   dom.btnToggleVideo.addEventListener('click', () => {
     prefs.videoHidden = !prefs.videoHidden;
     applySettingsUI();
+    markUiCustomized();
   });
+
+  if (dom.volumeSlider) {
+    dom.volumeSlider.addEventListener('input', (e) => {
+      const vol = parseInt(e.target.value, 10);
+      if (vol > 0) state.lastVolumeBeforeMute = vol;
+      player.setVolume(vol);
+    });
+  }
+  if (dom.btnMuteToggle) {
+    dom.btnMuteToggle.addEventListener('click', () => {
+      const current = player.getVolume();
+      if (current > 0) {
+        state.lastVolumeBeforeMute = current;
+        player.setVolume(0);
+      } else {
+        player.setVolume(state.lastVolumeBeforeMute || 100);
+      }
+    });
+  }
 
   // Clickable progress bar seek
   dom.progressTrack.addEventListener('click', (e) => {
@@ -1964,6 +2313,12 @@
   dom.lyricDisplay.addEventListener('click', () => {
     if (!dom.typingInput.disabled) dom.typingInput.focus();
   });
+  dom.typingInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Backspace' && (e.ctrlKey || e.metaKey)) {
+      engine.recordCtrlBackspace();
+      checkAndUnlockAchievements({ event: 'ctrl_backspace' });
+    }
+  });
   dom.typingInput.addEventListener('compositionstart', () => {
     state.isComposing = true;
   });
@@ -1987,6 +2342,7 @@
     } else {
       prefs.autoSkip = !prefs.autoSkip;
       applySettingsUI();
+      markUiCustomized();
       showToast(`${i18n.t('autoSkipLabel')}: ${prefs.autoSkip ? 'ON' : 'OFF'}`);
     }
   });
@@ -2002,11 +2358,13 @@
     prefs.lang = nextLang;
     savePrefs(prefs);
     applyLanguage();
+    markUiCustomized();
   });
   dom.dockTheme.addEventListener('click', () => {
     applyTheme(prefs.theme === 'dark' ? 'light' : 'dark');
     profileStore.incrementCounter('themeSwitches');
     checkAndUnlockAchievements({ event: 'theme_switched' });
+    markUiCustomized();
   });
   dom.dockSettings.addEventListener('click', () => {
     applySettingsUI();
@@ -2070,8 +2428,16 @@
     renderAchievementsModal();
   });
 
-  // Companion Widget & Customizer Events
-  dom.btnCompanionTip.addEventListener('click', showCompanionTip);
+  // Companion Widget & Customizer Events (+ "Click the circles!" rapid click Easter Egg)
+  dom.btnCompanionTip.addEventListener('click', () => {
+    const now = Date.now();
+    state.companionRapidClicks = state.companionRapidClicks.filter((t) => now - t < 10000);
+    state.companionRapidClicks.push(now);
+    if (state.companionRapidClicks.length > 30) {
+      checkAndUnlockAchievements({ event: 'click_the_circles' });
+    }
+    showCompanionTip();
+  });
   dom.companionBubble.addEventListener('click', () => {
     dom.companionBubble.classList.add('hidden');
   });
@@ -2081,6 +2447,7 @@
     const trimmed = e.target.value.trim().slice(0, 18);
     profileStore.updateCompanion({ name: trimmed || 'Aria' });
     renderCompanionWidget();
+    markUiCustomized();
   });
 
   dom.companionColorGrid.addEventListener('click', (e) => {
@@ -2089,6 +2456,7 @@
     profileStore.updateCompanion({ colorId: btn.getAttribute('data-comp-color') });
     renderCompanionCustomizer();
     renderCompanionWidget();
+    markUiCustomized();
   });
 
   dom.companionAccessoryGrid.addEventListener('click', (e) => {
@@ -2097,12 +2465,16 @@
     profileStore.updateCompanion({ accessoryId: btn.getAttribute('data-comp-acc') });
     renderCompanionCustomizer();
     renderCompanionWidget();
+    markUiCustomized();
   });
 
-  // URL Modal Events
+  // URL Modal Events + Search Easter Eggs
+  attachSearchEasterEggs(dom.youtubeUrlInput);
+  attachSearchEasterEggs(dom.lrclibSearchInput);
+
   dom.urlForm.addEventListener('submit', (e) => {
     e.preventDefault();
-    loadSongByUrl(dom.youtubeUrlInput.value);
+    loadSongByUrl(dom.youtubeUrlInput.value, { fromSuggestion: false });
   });
 
   dom.btnPasteUrl.addEventListener('click', async () => {
@@ -2126,8 +2498,9 @@
     const songBtn = e.target.closest('[data-song-url]');
     if (songBtn) {
       const url = songBtn.getAttribute('data-song-url');
+      const fromSuggestion = songBtn.getAttribute('data-from-suggestion') === '1';
       dom.youtubeUrlInput.value = url;
-      loadSongByUrl(url);
+      loadSongByUrl(url, { fromSuggestion });
     }
   });
 
@@ -2175,27 +2548,31 @@
     }
   });
 
-  // Typography Modal Events
+  // Typography Modal Events ("A Mi Estilo")
   dom.fontOptionsGrid.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-font-id]');
     if (!btn) return;
     prefs.fontId = btn.getAttribute('data-font-id');
     applyTypography();
+    markUiCustomized();
   });
 
   dom.fontSizeSlider.addEventListener('input', (e) => {
     prefs.fontSize = parseInt(e.target.value, 10) || 30;
     applyTypography();
+    markUiCustomized();
   });
 
   dom.btnFontSmaller.addEventListener('click', () => {
     prefs.fontSize = Math.max(20, prefs.fontSize - 2);
     applyTypography();
+    markUiCustomized();
   });
 
   dom.btnFontLarger.addEventListener('click', () => {
     prefs.fontSize = Math.min(46, prefs.fontSize + 2);
     applyTypography();
+    markUiCustomized();
   });
 
   // Settings Modal Events
@@ -2204,32 +2581,54 @@
     if (!btn) return;
     prefs.playbackRate = parseFloat(btn.getAttribute('data-speed')) || 1;
     applySettingsUI();
+    markUiCustomized();
   });
 
   dom.toggleKaraokePause.addEventListener('change', (e) => {
     prefs.karaokePause = e.target.checked;
     applySettingsUI();
+    markUiCustomized();
   });
 
   dom.toggleAutoSkip.addEventListener('change', (e) => {
     prefs.autoSkip = e.target.checked;
     applySettingsUI();
+    markUiCustomized();
   });
 
   dom.gapThresholdSlider.addEventListener('input', (e) => {
     prefs.gapThreshold = parseInt(e.target.value, 10) || 6;
     applySettingsUI();
+    markUiCustomized();
   });
 
   dom.toggleNextPreview.addEventListener('change', (e) => {
     prefs.showNextPreview = e.target.checked;
     applySettingsUI();
+    markUiCustomized();
   });
 
   dom.toggleShowCompanion.addEventListener('change', (e) => {
     profileStore.updateCompanion({ visible: e.target.checked });
     renderCompanionWidget();
+    markUiCustomized();
   });
+
+  if (dom.toggleHiddenMod) {
+    dom.toggleHiddenMod.addEventListener('change', (e) => {
+      prefs.hiddenMod = e.target.checked;
+      applySettingsUI();
+      markUiCustomized();
+    });
+  }
+
+  if (dom.toggleOneHandMode) {
+    dom.toggleOneHandMode.addEventListener('change', (e) => {
+      prefs.oneHandHonor = e.target.checked;
+      applySettingsUI();
+      markUiCustomized();
+    });
+  }
 
   // Completion Modal Events
   dom.btnCompleteAgain.addEventListener('click', () => {
@@ -2249,8 +2648,29 @@
     });
   });
 
-  // Global Keyboard Shortcuts
+  // Global Keyboard Shortcuts + Key-Mash / Home-Screen Easter Eggs
+  document.addEventListener('keyup', (e) => {
+    state.pressedKeys.delete(e.code || e.key);
+  });
+  window.addEventListener('blur', () => {
+    state.pressedKeys.clear();
+  });
+
   document.addEventListener('keydown', (e) => {
+    const now = Date.now();
+
+    // "¿Gato en el teclado?": >8 simultaneous keys (or >=8 distinct keys mashed in <180ms) mid-song
+    if (state.song && !engine.isFinished && !isAnyModalOpen()) {
+      const code = e.code || e.key;
+      state.pressedKeys.add(code);
+      state.recentKeyHits = state.recentKeyHits.filter((h) => now - h.t < 180);
+      state.recentKeyHits.push({ code, t: now });
+      const distinctBurst = new Set(state.recentKeyHits.map((h) => h.code)).size;
+      if (state.pressedKeys.size > 8 || distinctBurst > 8) {
+        checkAndUnlockAchievements({ event: 'cat_on_keyboard' });
+      }
+    }
+
     if (e.key === 'Escape' && isAnyModalOpen()) {
       e.preventDefault();
       closeAllModals();
@@ -2264,6 +2684,30 @@
     }
 
     if (isAnyModalOpen()) return;
+
+    // Home-screen Easter Eggs: "Hadouken!" (Down, Right, P) & "Apertura Clásica" (e4)
+    const activeTag = document.activeElement?.tagName;
+    const typingInField = activeTag === 'INPUT' || activeTag === 'TEXTAREA';
+    if (!state.song && !typingInField && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      state.hadoukenBuffer = state.hadoukenBuffer.filter((item) => now - item.t < 1600);
+      state.hadoukenBuffer.push({ k, t: now });
+      const seq = state.hadoukenBuffer.slice(-3).map((x) => x.k);
+      if (seq.length === 3 && seq[0] === 'ArrowDown' && seq[1] === 'ArrowRight' && seq[2] === 'p') {
+        checkAndUnlockAchievements({ event: 'hadouken' });
+        state.hadoukenBuffer = [];
+      }
+
+      if (e.key.length === 1) {
+        state.homeCharBuffer = state.homeCharBuffer.filter((item) => now - item.t < 1600);
+        state.homeCharBuffer.push({ k, t: now });
+        const typedStr = state.homeCharBuffer.map((x) => x.k).join('');
+        if (typedStr.endsWith('e4')) {
+          checkAndUnlockAchievements({ event: 'chess_e4' });
+          state.homeCharBuffer = [];
+        }
+      }
+    }
 
     if (e.key === 'Tab' && state.skipOpportunity) {
       e.preventDefault();

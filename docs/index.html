@@ -248,6 +248,29 @@
                   <line x1="12" y1="18" x2="12" y2="21"></line>
                 </svg>
               </button>
+              <div class="volume-control" id="volumeControl">
+                <button type="button" class="mini-btn btn-anim" id="btnMuteToggle" aria-label="Volume">
+                  <svg id="iconVolumeOn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                  </svg>
+                  <svg id="iconVolumeMuted" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                    <line x1="23" y1="9" x2="17" y2="15"></line>
+                    <line x1="17" y1="9" x2="23" y2="15"></line>
+                  </svg>
+                </button>
+                <input
+                  type="range"
+                  class="volume-slider"
+                  id="volumeSlider"
+                  min="0"
+                  max="100"
+                  step="5"
+                  value="100"
+                  aria-label="Player volume"
+                />
+              </div>
             </div>
           </div>
 
@@ -581,6 +604,28 @@
           </div>
           <label class="switch">
             <input type="checkbox" id="toggleShowCompanion" checked />
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-text">
+            <span class="setting-title" data-i18n="hiddenModLabel">Hidden Mod (Letra desvanecida)</span>
+            <span class="setting-sub" data-i18n="hiddenModDesc">Desvanece la segunda mitad de cada línea para retar tu lectura visual.</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="toggleHiddenMod" />
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-text">
+            <span class="setting-title" data-i18n="oneHandModeLabel">Desafío de un Joy-Con (Honor)</span>
+            <span class="setting-sub" data-i18n="oneHandModeDesc">Actívalo si vas a intentar superar una canción a 60+ WPM usando solo una mano.</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="toggleOneHandMode" />
             <span class="switch-slider"></span>
           </label>
         </div>
